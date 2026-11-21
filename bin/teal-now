@@ -87,6 +87,7 @@ ART = STATE / "cover-art.json"
 ENRICH_RETRY_SECONDS = 6 * 3600
 ENRICH_EVERY_SECONDS = 600
 
+VERSION_WORDS = re.compile(r"\b(remix|mix|edit|vip|bootleg|rework|flip|dub|version|refix)\b", re.IGNORECASE)
 NOT_MUSIC_WORDS = re.compile(
     r"\b(podcast|episode|ep\.\s?\d|livestream|live stream|stream|meeting|webinar|trailer|interview|"
     r"reaction|reacts?|tutorial|review|unboxing|vlog|gameplay|walkthrough|lecture|keynote|talk)\b",
@@ -171,11 +172,28 @@ def iso(moment):
 
 def normalise(text):
     folded = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().casefold()
+    suffix = re.search(r"\s-\s(.+)$", folded)
+    if suffix and VERSION_WORDS.search(suffix.group(1)):
+        folded = folded[: suffix.start()]
     return re.sub(r"[^a-z0-9]+", " ", re.sub(r"[\(\[].*?[\)\]]", " ", folded)).strip()
 
 
 def similar(a, b):
     return SequenceMatcher(None, normalise(a), normalise(b)).ratio() >= SIMILARITY
+
+
+def version_of(title):
+    """The remix or edit credit in a title, which normalise drops with every other bracket; "" for the original."""
+    folded = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode().casefold()
+    parts = re.findall(r"[\(\[]([^\)\]]*)[\)\]]", folded) + re.findall(r"\s-\s(.+)$", folded)
+    credits = [re.sub(r"[^a-z0-9]+", " ", part).strip() for part in parts if VERSION_WORDS.search(part)]
+    return " ".join(credits)
+
+
+def same_version(a, b):
+    """Two remixes of one song differ only inside brackets, so the credits have to agree on their own."""
+    found, wanted = version_of(a), version_of(b)
+    return found == wanted or bool(found and wanted and SequenceMatcher(None, found, wanted).ratio() >= SIMILARITY)
 
 
 def clean_artist(name):
@@ -249,6 +267,7 @@ def best_match(candidates, artist, title, duration, preferred=frozenset(), has_a
         return (
             candidate.get("score", 0) >= MB_MIN_SCORE
             and similar(candidate.get("title", ""), title)
+            and same_version(candidate.get("title", ""), title)
             and any(similar(credit.get("name", ""), artist) for credit in candidate.get("artist-credit", []))
             and (duration is None or not length or abs(length / 1000 - duration) <= DURATION_SLACK)
         )

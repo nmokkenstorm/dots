@@ -162,6 +162,22 @@ class Classify(unittest.TestCase):
         track = tn.track_of(snap(title="Abel - Hete Take (Official Video) [4K]", artist="AbelVideos", album=""))
         self.assertEqual(tn.search_terms(track, "AbelVideos"), ("Abel", "Hete Take"))
 
+    def test_match_keeps_remixes_apart(self):
+        cases = [
+            ("Soul Food (Nymfo remix)", "Soul Food (Dossa Remix)", False),
+            ("Soul Food (Nymfo Remix)", "Soul Food (Nymfo remix)", True),
+            ("Soul Food", "Soul Food (Dossa Remix)", False),
+            ("Soul Food (Dossa Remix)", "Soul Food", False),
+            ("Soul Food", "Soul Food (feat. Someone)", True),
+            ("Hold Me [VIP]", "Hold Me (VIP)", True),
+            ("Hold Me - Radio Edit", "Hold Me (radio edit)", True),
+            ("Soul Food", "Soul Food", True),
+        ]
+        for found, wanted, matches in cases:
+            with self.subTest(found=found, wanted=wanted):
+                result = tn.best_match([recording(found, ["Ruck P"])], "Ruck P", wanted, None)
+                self.assertEqual(result is not None, matches)
+
     def test_match_rejects_wrong_length_or_artist(self):
         found = [recording("Hete Take", ["Abel"], 400000)]
         self.assertIsNone(tn.best_match(found, "Abel", "Hete Take", 172))
