@@ -23,3 +23,7 @@ parser = "regex"
 llm_url = "http://localhost:11434/v1"
 llm_model = "qwen3-vl:8b-instruct"
 llm_timeout_seconds = 90
+
+[review]
+# How `o` in the review pane opens a play's video; "{url}" is replaced, "~" expanded.
+open_command = ["/Applications/Firefox.app/Contents/MacOS/firefox", "--profile", "~/Library/Application Support/Firefox/Profiles/7rws7b6e.default", "--new-tab", "{url}"]

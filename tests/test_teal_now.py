@@ -231,6 +231,7 @@ class Mixes(unittest.TestCase):
         self.assertEqual(played["originUri"], "https://www.youtube.com/watch?v=x&t=0")
         self.assertEqual(effects[1][1]["record"]["playedTime"], tn.iso(at(300)))
         self.assertEqual(effects[1][1]["record"]["originUri"], "https://www.youtube.com/watch?v=x&t=300")
+        self.assertEqual(effects[1][1]["group"], {"title": "put this on", "url": "https://www.youtube.com/watch?v=x"})
 
     def test_wants_a_tracklist(self):
         browser = tn.track_of(self.mix_snap())
