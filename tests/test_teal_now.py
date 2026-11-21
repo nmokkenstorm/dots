@@ -34,7 +34,7 @@ def at(seconds):
 
 class Threshold(unittest.TestCase):
     def test_rule(self):
-        cases = [(200, 100), (600, 240), (30, None), (10, None), (None, 30)]
+        cases = [(90, 90), (150, 120), (200, 120), (300, 150), (600, 240), (30, None), (10, None), (None, 30)]
         for duration, expected in cases:
             with self.subTest(duration=duration):
                 track = tn.track_of(snap(duration=duration))
@@ -74,9 +74,9 @@ class Fold(unittest.TestCase):
 
     def test_scrobbles_once_after_threshold(self):
         play, _ = tn.step(None, snap(), T0, POLICY, MUSIC)
-        play, effects = tn.tick(play, at(99))
+        play, effects = tn.tick(play, at(119))
         self.assertEqual(effects, [])
-        play, effects = tn.tick(play, at(100))
+        play, effects = tn.tick(play, at(120))
         self.assertEqual(kinds(effects), ["play"])
         record = effects[0][1]
         self.assertEqual(record["$type"], "fm.teal.feed.play")
@@ -94,9 +94,9 @@ class Fold(unittest.TestCase):
         self.assertEqual(effects, [])
         play, effects = tn.step(play, snap(), at(500), POLICY, MUSIC)
         self.assertEqual(kinds(effects), ["status"])
-        play, effects = tn.tick(play, at(539))
+        play, effects = tn.tick(play, at(559))
         self.assertEqual(effects, [])
-        play, effects = tn.tick(play, at(540))
+        play, effects = tn.tick(play, at(560))
         self.assertEqual(kinds(effects), ["play"])
 
     def test_skip_before_threshold_never_scrobbles(self):
@@ -183,7 +183,7 @@ class Gating(unittest.TestCase):
     def test_unsure_plays_go_to_review_and_never_publish_status(self):
         play, effects = tn.step(None, snap(), T0, POLICY, UNSURE)
         self.assertEqual(effects, [])
-        play, effects = tn.tick(play, at(100))
+        play, effects = tn.tick(play, at(120))
         self.assertEqual(kinds(effects), ["review"])
         self.assertEqual(effects[0][1]["reason"], "no match")
 
@@ -215,7 +215,7 @@ class Identity(unittest.TestCase):
         self.assertEqual(play.track.duration, 172)
         play, _ = tn.step(play, snap(duration=None, playing=True), at(10), POLICY, judge)
         self.assertEqual(play.track.duration, 172)
-        play, effects = tn.tick(play, at(86))
+        play, effects = tn.tick(play, at(120))
         self.assertEqual(kinds(effects), ["play"])
         self.assertEqual(effects[0][1]["duration"], 172)
 

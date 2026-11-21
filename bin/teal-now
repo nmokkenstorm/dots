@@ -287,12 +287,12 @@ def classify(track, raw_artist, policy, lookup):
 
 
 def threshold(track):
-    """Last.fm's rule, which teal clients follow: half the track or four minutes, never under 30s tracks."""
+    """The fm.teal.feed.play rule: all of a track under two minutes, else half of it up to four; never under 30s tracks."""
     if track.duration is None:
         return UNKNOWN_DURATION_THRESHOLD
     if track.duration <= 30:
         return None
-    return min(track.duration / 2, 240.0)
+    return max(min(track.duration, 120.0), min(track.duration / 2, 240.0))
 
 
 def listened_at(play, now):
