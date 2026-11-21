@@ -124,6 +124,8 @@ ln -sf "$root/.config/starship.toml" ~/.config/starship.toml
 ln -sf "$root/.config/jj/config.toml" ~/.config/jj/config.toml
 mkdir -p ~/.config/zscaler-schedule
 ln -sf "$root/.config/zscaler-schedule/schedule" ~/.config/zscaler-schedule/schedule
+mkdir -p ~/.config/teal-now
+ln -sf "$root/.config/teal-now/settings.toml" ~/.config/teal-now/settings.toml
 ln -sfn "$root/.config/tmux/bar" ~/.config/tmux/bar
 ln -sf "$root/.config/btop/themes/catppuccin_mocha.theme" ~/.config/btop/themes/catppuccin_mocha.theme
 ln -sf "$root/.config/btop/themes/rose-pine.theme" ~/.config/btop/themes/rose-pine.theme
@@ -183,7 +185,7 @@ if command -v swiftc &> /dev/null; then
     swiftc -O -o ~/.local/bin/setout "$root/audio/setout.swift"
 fi
 
-for tool in bar bar-lib bar-sys bar-pr bar-reeds bar-music teal-now researchmon statmon throb train glab-merge codex-wt zscaler-hold codex-watch agents-md transcribe-call call-devices; do
+for tool in bar bar-lib bar-sys bar-pr bar-reeds bar-music teal-now teal-tracklist researchmon statmon throb train glab-merge codex-wt zscaler-hold codex-watch agents-md transcribe-call call-devices; do
   ln -sf "$root/bin/$tool" ~/.local/bin/"$tool"
 done
 

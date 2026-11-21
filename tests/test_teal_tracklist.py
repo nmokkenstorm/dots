@@ -111,6 +111,39 @@ class Segments(unittest.TestCase):
         self.assertIsNone(tt.segment_at(segments, 600))
 
 
+class Heard(unittest.TestCase):
+    """Without a playback position, listened time is read as a straight run from 0:00."""
+
+    SEGMENTS = (
+        tt.Segment(0, 200, "A", "One", None),
+        tt.Segment(200, 400, "B", "Two", None),
+        tt.Segment(400, 450, "C", "Short", "under 90 seconds"),
+        tt.Segment(450, 1000, "D", "Four", None),
+    )
+    HALF = staticmethod(lambda seconds: seconds / 2)
+
+    def titles(self, listened):
+        return [s.title for s in tt.heard(self.SEGMENTS, listened, 1000, self.HALF)]
+
+    def test_cases(self):
+        cases = [
+            (1000, ["One", "Two", "Four"]),
+            (1020, ["One", "Two", "Four"]),
+            (300, ["One", "Two"]),
+            (299, ["One"]),
+            (724, ["One", "Two"]),
+            (725, ["One", "Two", "Four"]),
+            (199, []),
+            (1031, []),
+        ]
+        for listened, expected in cases:
+            with self.subTest(listened=listened):
+                self.assertEqual(self.titles(listened), expected)
+
+    def test_segments_without_a_threshold_never_count(self):
+        self.assertEqual(tt.heard(self.SEGMENTS, 1000, 1000, lambda seconds: None), [])
+
+
 class BestTracklist(unittest.TestCase):
     def video(self, description="", comments=(), chapters=()):
         return {"description": description, "comments": [{"text": text} for text in comments], "chapters": list(chapters)}
@@ -148,6 +181,44 @@ class MatchesVideo(unittest.TestCase):
         for video, duration, expected in self.CASES:
             with self.subTest(video=video, duration=duration):
                 self.assertEqual(tt.matches_video(video, self.TITLE, "Liquicity", duration), expected)
+
+
+class SettingsFile(unittest.TestCase):
+    def test_parses_and_converts_units(self):
+        settings = tt.parse_settings({"enabled": False, "min_video_minutes": 30, "min_heard_fraction": 0.5,
+                                      "min_segment_seconds": 60, "comments": 5})
+        self.assertEqual(settings, tt.Settings(enabled=False, min_video_seconds=1800, min_heard_fraction=0.5,
+                                               min_segment_seconds=60, comments=5))
+
+    def test_rejects_unknown_keys_and_wrong_types(self):
+        cases = [{"min_segment": 60}, {"comments": "20"}, {"enabled": 1}, {"comments": True}]
+        for table in cases:
+            with self.subTest(table=table):
+                with self.assertRaises(ValueError):
+                    tt.parse_settings(table)
+
+    def test_missing_file_means_defaults(self):
+        self.assertEqual(tt.load_settings(Path("/nonexistent/settings.toml")), tt.Settings())
+
+    def test_min_segment_setting_reaches_the_skip_reason(self):
+        segments = tt.segments(tt.parse_tracklist(DESCRIPTION), video_duration=600, channel="c", min_segment=200)
+        self.assertEqual([s.skip for s in segments], ["under 200 seconds", None, None])
+
+
+class Find(unittest.TestCase):
+    def test_a_video_with_a_tracklist_becomes_a_mix(self):
+        video = {"webpage_url": "https://www.youtube.com/watch?v=x", "duration": 600, "channel": "ScrappyVibes",
+                 "description": DESCRIPTION, "comments": [], "chapters": []}
+        mix = tt.mix_of(video)
+        self.assertEqual((mix.url, mix.duration, len(mix.segments)), ("https://www.youtube.com/watch?v=x", 600, 3))
+        self.assertEqual(mix.segments[0].artist, "ScrappyVibes")
+
+    def test_short_or_listless_videos_are_not_mixes(self):
+        listless = {"webpage_url": "u", "duration": 3600, "channel": "c", "description": "", "comments": []}
+        short = {"webpage_url": "u", "duration": 600, "channel": "c", "description": DESCRIPTION, "comments": []}
+        self.assertIsNone(tt.mix_of(listless))
+        self.assertIsNone(tt.mix_of(None))
+        self.assertIsNone(tt.mix_of(short, min_duration=1200))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,18 @@
+# teal-now tunables. Machine-local artist allow/deny lists stay in config.json beside this file.
+
+[tracklist]
+# Long browser videos with a timestamped tracklist (description, chapters or a top comment)
+# scrobble one play per track when the video ends, instead of being skipped.
+enabled = true
+# Only videos at least this long are looked up on YouTube.
+min_video_minutes = 20
+# Firefox reports no playback position, so listened time is read as one run from 0:00.
+# Less than this share of the video says nothing about where playback was.
+min_heard_fraction = 0.2
+# More than the video's length plus this means a seek back; nothing is scrobbled.
+seek_slack_seconds = 30
+# Shorter segments (a DJ set's quick blends) stay unscrobbled.
+min_segment_seconds = 90
+# Top comments read when looking for a tracklist, and search hits checked for the video.
+comments = 20
+search_results = 3

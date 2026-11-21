@@ -188,6 +188,65 @@ class Classify(unittest.TestCase):
         )
 
 
+def mix_verdict():
+    return tn.tracklist.Mix("https://www.youtube.com/watch?v=x", 1000, (
+        tn.tracklist.Segment(0, 300, "Abel", "Hete Take", None),
+        tn.tracklist.Segment(300, 1000, "ScrappyVibes", "Keep Driving", None),
+    ))
+
+
+class Mixes(unittest.TestCase):
+    BROWSER = tn.Policy(trusted=frozenset(), classified=frozenset({"org.mozilla.firefox"}))
+
+    def mix_snap(self, **kw):
+        return snap(title="put this on", artist="ScrappyVibes", duration=None, source="org.mozilla.firefox",
+                    album="", **kw)
+
+    def test_a_mix_publishes_nothing_while_it_plays(self):
+        judge = lambda track, raw: mix_verdict()
+        play, effects = tn.step(None, self.mix_snap(), T0, self.BROWSER, judge)
+        self.assertEqual(effects, [])
+        play, effects = tn.tick(play, at(900))
+        self.assertEqual(effects, [])
+
+    def test_leaving_a_mix_hands_over_its_listened_time(self):
+        judge = lambda track, raw: mix_verdict()
+        play, _ = tn.step(None, self.mix_snap(), T0, self.BROWSER, judge)
+        play, _ = tn.step(play, self.mix_snap(playing=False), at(100), self.BROWSER, judge)
+        play, _ = tn.step(play, self.mix_snap(), at(200), self.BROWSER, judge)
+        _, effects = tn.step(play, snap(title="Other", source="org.mozilla.firefox"), at(1100), self.BROWSER, NOT_MUSIC)
+        self.assertEqual(kinds(effects), ["mix"])
+        self.assertEqual(effects[0][1]["listened"], 1000.0)
+        self.assertEqual(effects[0][1]["play"].verdict, mix_verdict())
+
+    def test_mix_effects_judge_each_heard_segment(self):
+        judge = lambda track, raw: mix_verdict()
+        play, _ = tn.step(None, self.mix_snap(), T0, self.BROWSER, judge)
+        verdicts = {"Hete Take": tn.Music(None), "Keep Driving": tn.Unsure("no match")}
+        effects = tn.mix_effects({"play": play, "listened": 1000.0}, lambda track: verdicts[track.title], at(1000))
+        self.assertEqual(kinds(effects), ["play", "review"])
+        played = effects[0][1]
+        self.assertEqual(played["trackName"], "Hete Take")
+        self.assertEqual(played["playedTime"], tn.iso(T0))
+        self.assertEqual(played["originUri"], "https://www.youtube.com/watch?v=x&t=0")
+        self.assertEqual(effects[1][1]["record"]["playedTime"], tn.iso(at(300)))
+        self.assertEqual(effects[1][1]["record"]["originUri"], "https://www.youtube.com/watch?v=x&t=300")
+
+    def test_wants_a_tracklist(self):
+        browser = tn.track_of(self.mix_snap())
+        cases = [
+            (browser, tn.Unsure("no match"), True),
+            (browser, tn.NotMusic("longer than 20 minutes"), True),
+            (browser, tn.Music(None), False),
+            (tn.Track(**{**browser.__dict__, "duration": 300.0}), tn.Unsure("no match"), False),
+            (tn.Track(**{**browser.__dict__, "duration": 3600.0}), tn.NotMusic("longer than 20 minutes"), True),
+            (tn.track_of(snap()), tn.Unsure("no match"), False),
+        ]
+        for track, verdict, expected in cases:
+            with self.subTest(track=track.duration, verdict=verdict):
+                self.assertEqual(tn.wants_tracklist(track, verdict, self.BROWSER), expected)
+
+
 class Gating(unittest.TestCase):
     def test_unsure_plays_go_to_review_and_never_publish_status(self):
         play, effects = tn.step(None, snap(), T0, POLICY, UNSURE)

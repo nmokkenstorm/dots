@@ -19,6 +19,9 @@ is public, so a track is only published once it is known to be music:
   teal-now review reject N [--deny]    drop one (and always deny its artist)
   teal-now enrich                      re-match plays published without MusicBrainz ids
 
+Long browser videos with a tracklist become one play per heard track when they end (see teal-tracklist);
+tunables in ~/.config/teal-now/settings.toml, linked from dots (TEAL_NOW_SETTINGS overrides).
+
 Config: ~/.config/teal-now/config.json (TEAL_NOW_CONFIG overrides)
   {"trusted": ["com.spotify.client"], "classified": ["org.mozilla.firefox"],
    "allow": ["abel"], "deny": ["some podcast"], "dry_run": false}
@@ -37,6 +40,8 @@ import time
 import unicodedata
 import urllib.parse
 import urllib.request
+import importlib.machinery
+import importlib.util
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
@@ -54,6 +59,16 @@ MB_MIN_SCORE = 90
 SIMILARITY = 0.85
 DURATION_SLACK = 8.0
 
+def load_sibling(name):
+    """teal-tracklist is a script, not a package; it is loaded from beside this file wherever that is linked from."""
+    path = Path(__file__).resolve().parent / name
+    loader = importlib.machinery.SourceFileLoader(name.replace("-", "_"), str(path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
+tracklist = load_sibling("teal-tracklist")
 CONFIG = Path(os.environ.get("TEAL_NOW_CONFIG", Path.home() / ".config/teal-now/config.json"))
 STATE = Path(os.environ.get("TEAL_NOW_STATE", Path.home() / ".local/state/teal-now"))
 PIDFILE = STATE / "teal-now.pid"
@@ -287,6 +302,44 @@ def classify(track, raw_artist, policy, lookup):
     return Unsure("no confident MusicBrainz match")
 
 
+def wants_tracklist(track, verdict, policy, min_seconds=MAX_MUSIC_SECONDS):
+    """A browser video that is not one known track, and could be long enough to be a mix."""
+    long_enough = track.duration is None or track.duration > min_seconds
+    return track.source in policy.classified and not isinstance(verdict, Music) and long_enough
+
+
+def segment_track(source, segment, url):
+    return Track(
+        key="\x00".join([source, normalise(segment.title), normalise(segment.artist)]),
+        title=segment.title,
+        artists=(segment.artist,),
+        album="",
+        duration=None,
+        source=source,
+        origin_uri=tracklist.origin_uri(url, segment.start),
+    )
+
+
+def mix_effects(ended, judge_segment, now, settings=tracklist.Settings()):
+    """One play per heard segment, timed from the video's start; each goes through the classifier like any track.
+
+    A segment is matched without a length: a DJ set plays an excerpt, never the recording's full length.
+    """
+    play, mix = ended["play"], ended["play"].verdict
+    limit = lambda seconds: threshold(replace(play.track, duration=seconds))
+    effects = []
+    for segment in tracklist.heard(mix.segments, ended["listened"], mix.duration, limit, settings):
+        track = segment_track(play.track.source, segment, mix.url)
+        verdict = judge_segment(track)
+        record = play_record(Play(with_known_length(track, verdict), verdict, play.started + timedelta(seconds=segment.start),
+                                  0.0, None, True))
+        if isinstance(verdict, Music):
+            effects.append(("play", record))
+        if isinstance(verdict, Unsure):
+            effects.append(("review", {"record": record, "reason": verdict.reason, "at": iso(now)}))
+    return effects
+
+
 def threshold(track):
     """The fm.teal.feed.play rule: all of a track under two minutes, else half of it up to four; never under 30s tracks."""
     if track.duration is None:
@@ -365,6 +418,8 @@ def step(play, payload, now, policy, judge):
     if play is not None and (not watched or track.key != play.track.key):
         if isinstance(play.verdict, Music) and play.playing_since is not None and not playing:
             effects.append(("clear_status",))
+        if isinstance(play.verdict, tracklist.Mix):
+            effects.append(("mix", {"play": play, "listened": listened_at(play, now)}))
         play = None
     if not watched:
         return play, effects
@@ -637,11 +692,22 @@ def run(dry_run_flag):
     config = load_config()
     policy, dry_run = policy_of(config), dry_run_flag or bool(config.get("dry_run", False))
     lookup = MusicBrainz()
+    settings = tracklist.load_settings()
 
     def judge(track, raw_artist):
         verdict = classify(track, raw_artist, policy, lookup)
+        if settings.enabled and wants_tracklist(track, verdict, policy, settings.min_video_seconds):
+            verdict = tracklist.find(track.title, raw_artist, track.duration, settings) or verdict
         log(f"{track.source} {track.title!r} by {raw_artist!r}: {type(verdict).__name__}")
         return verdict
+
+    def expand(effect):
+        if effect[0] != "mix":
+            return [effect]
+        judge_segment = lambda track: classify(track, track.artists[0], policy, lookup)
+        segments = mix_effects(effect[1], judge_segment, datetime.now(timezone.utc), settings)
+        log(f"mix {effect[1]['play'].track.title!r}: {effect[1]['listened']:.0f}s heard, {len(segments)} segment plays")
+        return segments
 
     stream = subprocess.Popen(["media-control", "stream"], stdout=subprocess.PIPE, text=True, bufsize=1)
     signal.signal(signal.SIGTERM, lambda *_: (stream.terminate(), sys.exit(0)))
@@ -666,11 +732,15 @@ def run(dry_run_flag):
                 if not dry_run and time.monotonic() - last_enrich > ENRICH_EVERY_SECONDS:
                     last_enrich = time.monotonic()
                     enrich_pass(lookup, now)
-            for effect in effects:
+            for effect in [expanded for effect in effects for expanded in expand(effect)]:
                 apply(effect, dry_run)
     finally:
         if play is not None and play.playing_since is not None and isinstance(play.verdict, Music):
             apply(("clear_status",), dry_run)
+        if play is not None and isinstance(play.verdict, tracklist.Mix):
+            ending = ("mix", {"play": play, "listened": listened_at(play, datetime.now(timezone.utc))})
+            for effect in expand(ending):
+                apply(effect, dry_run)
         stream.terminate()
 
 
