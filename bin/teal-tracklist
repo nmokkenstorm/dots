@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+"""teal-tracklist: find the timestamped tracklist of a long YouTube video and split it into playable segments.
+
+  teal-tracklist <title> <channel> [duration] [position]   search YouTube for the video Now Playing shows
+  teal-tracklist --url <url> [position]                     use a known video
+
+Sources, longest list wins and ties go to the uploader: the description, yt-dlp's chapters, the top comments.
+Each entry runs until the next one starts. "ID - ID" entries and segments under 90 seconds stay in the list, so their
+time is never misattributed, but are marked as skipped: a DJ set would otherwise scrobble a track a minute.
+Fetched videos are cached in ~/.local/state/teal-now/tracklists.json (TEAL_NOW_STATE overrides).
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import unicodedata
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from dataclasses import dataclass
+from pathlib import Path
+
+STATE = Path(os.environ.get("TEAL_NOW_STATE", Path.home() / ".local/state/teal-now"))
+CACHE = STATE / "tracklists.json"
+MIN_ENTRIES = 3
+MIN_SEGMENT_SECONDS = 90
+DURATION_SLACK = 5.0
+SEARCH_RESULTS = 3
+COMMENT_LIMIT = "20,all,0,0"
+
+TIMESTAMP = r"(?:(?P<h>\d{1,2}):)?(?P<m>\d{1,2}):(?P<s>\d{2})(?!\d)"
+NUMBERING = r"(?:\d{1,3}[.)]\s*)?"
+LEADING = re.compile(rf"^\s*{NUMBERING}[\[(]?{TIMESTAMP}[\])]?\s*(?:[-–—|:]\s+)?(?P<rest>\S.*)$")
+TRAILING = re.compile(rf"^\s*{NUMBERING}(?P<rest>\S.*?)\s*[\[(]{TIMESTAMP}[\])]\s*$")
+ARTIST_SEPARATOR = re.compile(r"\s+[-–—]\s+")
+UNKNOWN = {"id", "?", "unknown"}
+
+
+@dataclass(frozen=True)
+class Entry:
+    start: int
+    artist: str | None
+    title: str
+
+
+@dataclass(frozen=True)
+class Segment:
+    start: int
+    end: float | None
+    artist: str
+    title: str
+    skip: str | None
+
+
+def seconds(match):
+    return int(match["h"] or 0) * 3600 + int(match["m"]) * 60 + int(match["s"])
+
+
+def without_symbols(text):
+    """Emoji and dingbats decorate fan tracklists ("Lights Go Down 😏") and would poison a MusicBrainz search."""
+    kept = "".join(char for char in text if unicodedata.category(char) not in {"So", "Sk", "Cs", "Mn"} or char.isalnum())
+    return re.sub(r"\s{2,}", " ", kept).strip()
+
+
+def split_artist(text):
+    parts = ARTIST_SEPARATOR.split(without_symbols(text), maxsplit=1)
+    return (parts[0].strip(), parts[1].strip()) if len(parts) == 2 else (None, parts[0].strip())
+
+
+def parse_line(line):
+    match = LEADING.match(line) or TRAILING.match(line)
+    if not match:
+        return None
+    artist, title = split_artist(match["rest"])
+    return Entry(seconds(match), artist, title) if title else None
+
+
+def parse_tracklist(text):
+    entries = tuple(entry for entry in map(parse_line, (text or "").splitlines()) if entry)
+    increasing = all(a.start < b.start for a, b in zip(entries, entries[1:]))
+    return entries if len(entries) >= MIN_ENTRIES and increasing else ()
+
+
+def chapter_entries(chapters):
+    entries = tuple(Entry(int(chapter["start_time"]), *split_artist(chapter.get("title") or "")) for chapter in chapters or ())
+    return entries if len(entries) >= MIN_ENTRIES else ()
+
+
+def best_tracklist(video):
+    candidates = [
+        ("description", parse_tracklist(video.get("description"))),
+        ("chapters", chapter_entries(video.get("chapters"))),
+        *(("comment", parse_tracklist(comment.get("text"))) for comment in video.get("comments") or ()),
+    ]
+    found = [candidate for candidate in candidates if candidate[1]]
+    return max(found, key=lambda candidate: len(candidate[1])) if found else None
+
+
+def is_known(artist, title):
+    return title.split(" (")[0].strip().lower() not in UNKNOWN and (artist or "").strip().lower() not in UNKNOWN
+
+
+def skip_reason(entry, end):
+    if not is_known(entry.artist, entry.title):
+        return "unknown track"
+    return "under 90 seconds" if end is not None and end - entry.start < MIN_SEGMENT_SECONDS else None
+
+
+def segments(entries, video_duration, channel):
+    ends = [entry.start for entry in entries[1:]] + [video_duration]
+    return tuple(
+        Segment(entry.start, end, entry.artist or channel, entry.title, skip_reason(entry, end))
+        for entry, end in zip(entries, ends)
+    )
+
+
+def origin_uri(url, start):
+    """The fm.teal.feed.play originUri for a segment: the video, cued to where the track starts."""
+    parts = urlsplit(url)
+    query = [(key, value) for key, value in parse_qsl(parts.query) if key != "t"] + [("t", str(int(start)))]
+    return urlunsplit(parts._replace(query=urlencode(query)))
+
+
+def segment_at(all_segments, position):
+    return next((s for s in all_segments if s.start <= position and (s.end is None or position < s.end)), None)
+
+
+def clean_channel(name):
+    return re.sub(r"\s+-\s+Topic$", "", (name or "").strip()).casefold()
+
+
+def matches_video(video, title, channel, duration):
+    """Collab uploads list their channel as "Liquicity and 2 more", so the channel only has to appear in it."""
+    same_title = (video.get("title") or "").strip().casefold() == title.strip().casefold()
+    same_channel = clean_channel(channel) in clean_channel(video.get("channel") or video.get("uploader"))
+    fits = duration is None or abs((video.get("duration") or 0) - duration) <= DURATION_SLACK
+    return same_title and same_channel and fits
+
+
+def yt_dlp(*args):
+    result = subprocess.run(["yt-dlp", "--quiet", "--no-warnings", *args], capture_output=True, text=True, timeout=180)
+    return json.loads(result.stdout) if result.returncode == 0 and result.stdout.strip() else None
+
+
+def search(title, channel, duration):
+    found = yt_dlp("--flat-playlist", "-J", f"ytsearch{SEARCH_RESULTS}:{title} {channel}") or {}
+    return next((entry["url"] for entry in found.get("entries") or () if matches_video(entry, title, channel, duration)), None)
+
+
+def fetch(url):
+    video = yt_dlp("--skip-download", "--write-comments", "--extractor-args",
+                   f"youtube:max_comments={COMMENT_LIMIT};comment_sort=top", "-J", url)
+    if not video:
+        return None
+    keep = ("id", "title", "channel", "uploader", "duration", "description", "chapters", "webpage_url")
+    return {**{key: video.get(key) for key in keep}, "comments": [{"text": c.get("text")} for c in video.get("comments") or ()]}
+
+
+def load_cache():
+    try:
+        return json.loads(CACHE.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def cached(key, produce):
+    cache = load_cache()
+    if key in cache:
+        return cache[key]
+    value = produce()
+    if value is not None:
+        STATE.mkdir(parents=True, exist_ok=True)
+        CACHE.write_text(json.dumps({**cache, key: value}))
+    return value
+
+
+def video_for(title, channel, duration):
+    def produce():
+        url = search(title, channel, duration)
+        return fetch(url) if url else None
+
+    return cached(f"search\x00{title}\x00{clean_channel(channel)}", produce)
+
+
+def clock(value):
+    if value is None:
+        return "  end  "
+    whole = int(value)
+    return f"{whole // 3600}:{whole % 3600 // 60:02d}:{whole % 60:02d}"
+
+
+def report(video, position):
+    if not video:
+        return "no matching video found"
+    best = best_tracklist(video)
+    header = f"{video.get('title')} | {video.get('channel')} | {clock(video.get('duration'))} | {video.get('webpage_url')}"
+    if not best:
+        return f"{header}\nno tracklist in the description, chapters or top comments"
+    source, entries = best
+    all_segments = segments(entries, video.get("duration"), video.get("channel") or "")
+    current = segment_at(all_segments, position) if position is not None else None
+    lines = [
+        f"{'>' if s == current else ' '} {clock(s.start)}-{clock(s.end)}  {s.artist} - {s.title}{f'  [skip: {s.skip}]' if s.skip else ''}"
+        for s in all_segments
+    ]
+    return "\n".join([header, f"source: {source}, {len(all_segments)} segments", *lines])
+
+
+def number(value):
+    return float(value) if value is not None else None
+
+
+def main(argv):
+    if len(argv) >= 2 and argv[0] == "--url":
+        return report(cached(f"url\x00{argv[1]}", lambda: fetch(argv[1])), number(argv[2] if len(argv) > 2 else None))
+    if len(argv) < 2:
+        return __doc__.strip()
+    title, channel, *rest = argv
+    duration, position = (number(rest[0]) if rest else None), (number(rest[1]) if len(rest) > 1 else None)
+    return report(video_for(title, channel, duration), position)
+
+
+if __name__ == "__main__":
+    print(main(sys.argv[1:]))

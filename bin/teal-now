@@ -88,6 +88,7 @@ class Track:
     album: str
     duration: float | None
     source: str
+    origin_uri: str | None = None
 
 
 @dataclass(frozen=True)
@@ -325,6 +326,7 @@ def described(track, verdict):
         "duration": round(track.duration) if track.duration is not None else None,
         "recordingMbId": mbid(match.recording) if match else None,
         "releaseMbId": mbid(match.release) if match else None,
+        "originUri": track.origin_uri,
     }
     return {**view, **{key: value for key, value in extras.items() if value is not None}}
 

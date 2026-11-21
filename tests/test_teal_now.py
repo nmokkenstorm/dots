@@ -178,6 +178,15 @@ class Classify(unittest.TestCase):
         self.assertEqual([a["artistName"] for a in record["artists"]], ["Abel", "Sef"])
         self.assertEqual(record["artists"][0]["artistMbId"], "mbid:art-Abel")
 
+    def test_origin_uri_is_carried_only_when_known(self):
+        track = tn.track_of(snap())
+        linked = tn.Track(**{**track.__dict__, "origin_uri": "https://www.youtube.com/watch?v=abc&t=193"})
+        self.assertNotIn("originUri", tn.play_record(tn.Play(track, MUSIC(track, ""), T0, 0.0, T0, False)))
+        self.assertEqual(
+            tn.play_record(tn.Play(linked, MUSIC(linked, ""), T0, 0.0, T0, False))["originUri"],
+            "https://www.youtube.com/watch?v=abc&t=193",
+        )
+
 
 class Gating(unittest.TestCase):
     def test_unsure_plays_go_to_review_and_never_publish_status(self):
