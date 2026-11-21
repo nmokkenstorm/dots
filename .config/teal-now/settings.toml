@@ -16,3 +16,10 @@ min_segment_seconds = 90
 # Top comments read when looking for a tracklist, and search hits checked for the video.
 comments = 20
 search_results = 3
+# "regex", or "llm" to have a local model (OpenAI-compatible API: Ollama, llama-server, LM Studio)
+# read the texts that clearly hold a tracklist the regex could not parse. Its answer is only kept
+# when every timestamp, title and artist appears in the text; a down server costs nothing.
+parser = "regex"
+llm_url = "http://localhost:11434/v1"
+llm_model = "qwen3-vl:8b-instruct"
+llm_timeout_seconds = 90

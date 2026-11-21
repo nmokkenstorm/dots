@@ -11,6 +11,9 @@ Fetched videos are cached in ~/.local/state/teal-now/tracklists.json (TEAL_NOW_S
 Tunables live in the [tracklist] table of ~/.config/teal-now/settings.toml (TEAL_NOW_SETTINGS overrides).
 """
 
+import hashlib
+import importlib.machinery
+import importlib.util
 import json
 import os
 import re
@@ -45,6 +48,10 @@ class Settings:
     min_segment_seconds: float = 90
     comments: int = 20
     search_results: int = 3
+    parser: str = "regex"
+    llm_url: str = "http://localhost:11434/v1"
+    llm_model: str = "qwen3-vl:8b-instruct"
+    llm_timeout_seconds: float = 90
 
 
 SETTING_KEYS = {
@@ -55,7 +62,12 @@ SETTING_KEYS = {
     "min_segment_seconds": ("min_segment_seconds", (int, float), 1),
     "comments": ("comments", int, 1),
     "search_results": ("search_results", int, 1),
+    "parser": ("parser", str, None),
+    "llm_url": ("llm_url", str, None),
+    "llm_model": ("llm_model", str, None),
+    "llm_timeout_seconds": ("llm_timeout_seconds", (int, float), 1),
 }
+PARSERS = {"regex", "llm"}
 
 
 def parse_settings(table):
@@ -67,8 +79,10 @@ def parse_settings(table):
              if not isinstance(value, SETTING_KEYS[key][1]) or (SETTING_KEYS[key][1] is not bool and isinstance(value, bool))]
     if wrong:
         raise ValueError(f"wrongly typed [tracklist] settings: {', '.join(sorted(wrong))}")
-    return Settings(**{SETTING_KEYS[key][0]: value * SETTING_KEYS[key][2] if SETTING_KEYS[key][1] is not bool else value
-                       for key, value in table.items()})
+    if table.get("parser", "regex") not in PARSERS:
+        raise ValueError(f"[tracklist] parser must be one of: {', '.join(sorted(PARSERS))}")
+    scaled = lambda key, value: value * SETTING_KEYS[key][2] if SETTING_KEYS[key][2] not in (None, 1) else value
+    return Settings(**{SETTING_KEYS[key][0]: scaled(key, value) for key, value in table.items()})
 
 
 def load_settings(path=None):
@@ -133,16 +147,100 @@ def parse_tracklist(text):
     return entries if len(entries) >= MIN_ENTRIES and increasing else ()
 
 
+def timestamp_lines(text):
+    return sum(1 for line in (text or "").splitlines() if parse_line(line))
+
+
+def clock_seconds(text):
+    match = re.fullmatch(TIMESTAMP, (text or "").strip())
+    return seconds(match) if match else None
+
+
+def grounded(value, haystack):
+    return normalise_text(value) in haystack
+
+
+def normalise_text(text):
+    return without_symbols(text or "").casefold()
+
+
+def artist_of(track):
+    """Small models fill a title-only line's artist with the title again; that is no artist at all."""
+    artist = track.get("artist") or None
+    return None if artist and normalise_text(artist) == normalise_text(track["title"]) else artist
+
+
+def entries_from_answer(raw, text):
+    """A model's tracklist, kept only if every timestamp, title and artist is in the source text; else None.
+
+    "ID" asserts nothing, so it needs no backing. The same order and length rules as the regex parser apply.
+    """
+    try:
+        tracks = json.loads(raw)["tracks"]
+        haystack = normalise_text(text)
+        entries = tuple(
+            Entry(clock_seconds(track["start"]), artist_of(track), without_symbols(track["title"]))
+            for track in tracks
+            if track["start"] in text
+            and clock_seconds(track["start"]) is not None
+            and (not is_known(None, track["title"]) or grounded(track["title"], haystack))
+            and (not track.get("artist") or grounded(track["artist"], haystack))
+        )
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+    increasing = all(a.start < b.start for a, b in zip(entries, entries[1:]))
+    return entries if len(entries) == len(tracks) and len(entries) >= MIN_ENTRIES and increasing else None
+
+
+def grounded_parser(complete, cache):
+    """parse_tracklist's contract, with `complete` (text to model reply) reading what the regex cannot.
+
+    The model is slow and no more accurate on tidy lists, so it only sees a text that clearly holds a tracklist the
+    regex failed to read; any failure of its own leaves the regex's empty answer standing.
+    """
+
+    def parse(text):
+        regex = parse_tracklist(text)
+        if regex or timestamp_lines(text) < MIN_ENTRIES:
+            return regex
+        key = hashlib.sha256(text.encode()).hexdigest()
+        if key not in cache:
+            try:
+                cache[key] = complete(text)
+            except (OSError, ValueError, KeyError, TypeError):
+                return regex
+        found = entries_from_answer(cache[key], text)
+        return found if found is not None else regex
+
+    return parse
+
+
+def parser_for(settings):
+    if settings.parser != "llm":
+        return parse_tracklist
+    model = load_sibling("teal-tracklist-llm")
+    return grounded_parser(model.completer(settings.llm_url, settings.llm_model, settings.llm_timeout_seconds),
+                           model.Cache())
+
+
+def load_sibling(name):
+    path = Path(__file__).resolve().parent / name
+    loader = importlib.machinery.SourceFileLoader(name.replace("-", "_"), str(path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
 def chapter_entries(chapters):
     entries = tuple(Entry(int(chapter["start_time"]), *split_artist(chapter.get("title") or "")) for chapter in chapters or ())
     return entries if len(entries) >= MIN_ENTRIES else ()
 
 
-def best_tracklist(video):
+def best_tracklist(video, parse=parse_tracklist):
     candidates = [
-        ("description", parse_tracklist(video.get("description"))),
+        ("description", parse(video.get("description") or "")),
         ("chapters", chapter_entries(video.get("chapters"))),
-        *(("comment", parse_tracklist(comment.get("text"))) for comment in video.get("comments") or ()),
+        *(("comment", parse(comment.get("text") or "")) for comment in video.get("comments") or ()),
     ]
     found = [candidate for candidate in candidates if candidate[1]]
     return max(found, key=lambda candidate: len(candidate[1])) if found else None
@@ -189,10 +287,10 @@ def heard(all_segments, listened, video_duration, threshold, settings=Settings()
     ]
 
 
-def mix_of(video, min_duration=0, min_segment=Settings.min_segment_seconds):
+def mix_of(video, min_duration=0, min_segment=Settings.min_segment_seconds, parse=parse_tracklist):
     if not video or (video.get("duration") or 0) < min_duration:
         return None
-    best = best_tracklist(video)
+    best = best_tracklist(video, parse)
     if not best:
         return None
     duration = video["duration"]
@@ -200,7 +298,8 @@ def mix_of(video, min_duration=0, min_segment=Settings.min_segment_seconds):
 
 
 def find(title, channel, duration, settings=Settings()):
-    return mix_of(video_for(title, channel, duration, settings), settings.min_video_seconds, settings.min_segment_seconds)
+    video = video_for(title, channel, duration, settings)
+    return mix_of(video, settings.min_video_seconds, settings.min_segment_seconds, parser_for(settings))
 
 
 def segment_at(all_segments, position):
@@ -274,18 +373,19 @@ def clock(value):
 def report(video, position):
     if not video:
         return "no matching video found"
-    best = best_tracklist(video)
+    settings = load_settings()
+    best = best_tracklist(video, parser_for(settings))
     header = f"{video.get('title')} | {video.get('channel')} | {clock(video.get('duration'))} | {video.get('webpage_url')}"
     if not best:
         return f"{header}\nno tracklist in the description, chapters or top comments"
     source, entries = best
-    all_segments = segments(entries, video.get("duration"), video.get("channel") or "", load_settings().min_segment_seconds)
+    all_segments = segments(entries, video.get("duration"), video.get("channel") or "", settings.min_segment_seconds)
     current = segment_at(all_segments, position) if position is not None else None
     lines = [
         f"{'>' if s == current else ' '} {clock(s.start)}-{clock(s.end)}  {s.artist} - {s.title}{f'  [skip: {s.skip}]' if s.skip else ''}"
         for s in all_segments
     ]
-    return "\n".join([header, f"source: {source}, {len(all_segments)} segments", *lines])
+    return "\n".join([header, f"source: {source} ({settings.parser}), {len(all_segments)} segments", *lines])
 
 
 def number(value):
