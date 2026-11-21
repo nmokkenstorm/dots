@@ -219,6 +219,20 @@ class Mixes(unittest.TestCase):
         self.assertEqual(effects[0][1]["listened"], 1000.0)
         self.assertEqual(effects[0][1]["play"].verdict, mix_verdict())
 
+    def test_a_mix_already_playing_at_startup_is_never_scrobbled(self):
+        judge = lambda track, raw: mix_verdict()
+        play, _ = tn.step(None, self.mix_snap(), T0, self.BROWSER, judge, late=True)
+        _, effects = tn.step(play, snap(title="Other", source="org.mozilla.firefox"), at(1000), self.BROWSER, NOT_MUSIC)
+        self.assertEqual(kinds(effects), ["mix"])
+        self.assertTrue(effects[0][1]["late"])
+        self.assertEqual(tn.mix_effects(effects[0][1], lambda track: tn.Music(None), at(1000)), [])
+
+    def test_only_the_startup_play_counts_as_late(self):
+        judge = lambda track, raw: mix_verdict()
+        play, _ = tn.step(None, snap(title="Song", source="org.mozilla.firefox"), T0, self.BROWSER, NOT_MUSIC, late=True)
+        play, _ = tn.step(play, self.mix_snap(), at(10), self.BROWSER, judge)
+        self.assertFalse(play.late)
+
     def test_mix_effects_judge_each_heard_segment(self):
         judge = lambda track, raw: mix_verdict()
         play, _ = tn.step(None, self.mix_snap(), T0, self.BROWSER, judge)

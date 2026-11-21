@@ -162,6 +162,7 @@ class Play:
     listened: float
     playing_since: datetime | None
     scrobbled: bool
+    late: bool = False
 
 
 def iso(moment):
@@ -329,6 +330,8 @@ def mix_effects(ended, judge_segment, now, settings=tracklist.Settings()):
 
     A segment is matched without a length: a DJ set plays an excerpt, never the recording's full length.
     """
+    if ended.get("late"):
+        return []
     play, mix = ended["play"], ended["play"].verdict
     limit = lambda seconds: threshold(replace(play.track, duration=seconds))
     effects = []
@@ -414,8 +417,12 @@ def with_known_length(track, verdict):
     return replace(track, duration=match.length) if track.duration is None and match and match.length else track
 
 
-def step(play, payload, now, policy, judge):
-    """Fold one Now Playing snapshot into the current play; judge(track, raw_artist) runs once per track."""
+def step(play, payload, now, policy, judge, late=False):
+    """Fold one Now Playing snapshot into the current play; judge(track, raw_artist) runs once per track.
+
+    `late` marks the snapshot the daemon starts up into: that play began before anyone was counting, so its
+    listened time says nothing about where in a video it is.
+    """
     track = track_of(payload)
     watched = track is not None and track.source in (policy.trusted | policy.classified)
     playing = watched and is_playing(payload)
@@ -424,14 +431,14 @@ def step(play, payload, now, policy, judge):
         if isinstance(play.verdict, Music) and play.playing_since is not None and not playing:
             effects.append(("clear_status",))
         if isinstance(play.verdict, tracklist.Mix):
-            effects.append(("mix", {"play": play, "listened": listened_at(play, now)}))
+            effects.append(("mix", {"play": play, "listened": listened_at(play, now), "late": play.late}))
         play = None
     if not watched:
         return play, effects
     if play is None:
         verdict = judge(track, payload.get("artist") or "")
         track = with_known_length(track, verdict)
-        play = Play(track, verdict, now, 0.0, now if playing else None, False)
+        play = Play(track, verdict, now, 0.0, now if playing else None, False, late)
         if playing and isinstance(verdict, Music):
             effects.append(("status", status_record(play, now)))
         return play, effects
@@ -711,7 +718,9 @@ def run(dry_run_flag):
             return [effect]
         judge_segment = lambda track: classify(track, track.artists[0], policy, lookup)
         segments = mix_effects(effect[1], judge_segment, datetime.now(timezone.utc), settings)
-        log(f"mix {effect[1]['play'].track.title!r}: {effect[1]['listened']:.0f}s heard, {len(segments)} segment plays")
+        heard = "already playing when teal-now started, not scrobbled" if effect[1].get("late") else (
+            f"{effect[1]['listened']:.0f}s heard, {len(segments)} segment plays")
+        log(f"mix {effect[1]['play'].track.title!r}: {heard}")
         return segments
 
     stream = subprocess.Popen(["media-control", "stream"], stdout=subprocess.PIPE, text=True, bufsize=1)
@@ -725,11 +734,12 @@ def run(dry_run_flag):
                 line = stream.stdout.readline()
                 if not line:
                     break
+                first = not snapshot
                 try:
                     snapshot = merge(snapshot, json.loads(line))
                 except ValueError:
                     continue
-                play, effects = step(play, snapshot, now, policy, judge)
+                play, effects = step(play, snapshot, now, policy, judge, late=first)
             else:
                 play, effects = tick(play, now)
                 if not dry_run:
@@ -743,7 +753,7 @@ def run(dry_run_flag):
         if play is not None and play.playing_since is not None and isinstance(play.verdict, Music):
             apply(("clear_status",), dry_run)
         if play is not None and isinstance(play.verdict, tracklist.Mix):
-            ending = ("mix", {"play": play, "listened": listened_at(play, datetime.now(timezone.utc))})
+            ending = ("mix", {"play": play, "listened": listened_at(play, datetime.now(timezone.utc)), "late": play.late})
             for effect in expand(ending):
                 apply(effect, dry_run)
         stream.terminate()
