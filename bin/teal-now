@@ -14,6 +14,8 @@ is public, so a track is only published once it is known to be music:
   anything still unsure             held in a local review queue, never published
 
   teal-now --on | --off | --toggle | run [--dry-run] | (status)
+                                       --on installs and loads the launchd agent dev.mokkenstorm.teal-now (restarts
+                                       after a crash, at login); --off unloads it and deletes its plist
   teal-now review                      the review pane (prefix+V in tmux); a listing when not at a terminal
   teal-now review list                 list held plays
   teal-now review approve N [--allow]  publish one (and always allow its artist)
@@ -28,7 +30,8 @@ tunables in ~/.config/teal-now/settings.toml, linked from dots (TEAL_NOW_SETTING
 Config: ~/.config/teal-now/config.json (TEAL_NOW_CONFIG overrides)
   {"trusted": ["com.spotify.client"], "classified": ["org.mozilla.firefox"],
    "allow": ["abel"], "deny": ["some podcast"], "dry_run": false}
-State, log, cache, outbox and review queue: ~/.local/state/teal-now/ (TEAL_NOW_STATE overrides)
+State, log, cache, outbox and review queue: ~/.local/state/teal-now/ (TEAL_NOW_STATE overrides); the agent appends
+its stdout and stderr to teal-now.log there. The agent plist: ~/Library/LaunchAgents/dev.mokkenstorm.teal-now.plist
 """
 
 import json
@@ -73,9 +76,10 @@ def load_sibling(name):
 
 tracklist = load_sibling("teal-tracklist")
 review_queue = load_sibling("teal-review")
+launchd = load_sibling("teal-launchd")
 CONFIG = Path(os.environ.get("TEAL_NOW_CONFIG", Path.home() / ".config/teal-now/config.json"))
 STATE = Path(os.environ.get("TEAL_NOW_STATE", Path.home() / ".local/state/teal-now"))
-PIDFILE = STATE / "teal-now.pid"
+LEGACY_PIDFILE = STATE / "teal-now.pid"
 OUTBOX = STATE / "outbox.jsonl"
 REVIEW = STATE / "review.jsonl"
 CACHE = STATE / "musicbrainz-cache.json"
@@ -822,27 +826,57 @@ def review(argv):
     print(f"{action}d: {row['record']['trackName']}")
 
 
+def launchctl(args):
+    done = subprocess.run(["launchctl", *args], capture_output=True, text=True)
+    return done.returncode, done.stdout + done.stderr
+
+
+def job():
+    return launchd.load(launchctl, os.getuid())
+
+
 def running():
+    current = job()
+    return bool(current and current.pid)
+
+
+def is_teal_now(pid):
+    command = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True).stdout
+    return "teal-now" in command
+
+
+def stop_legacy_daemon():
+    """A daemon from the pid-file era would scrobble alongside the agent, so it goes before the agent starts."""
     try:
-        os.kill(int(PIDFILE.read_text()), 0)
-        return True
+        pid = int(LEGACY_PIDFILE.read_text())
     except (OSError, ValueError):
-        return False
+        return LEGACY_PIDFILE.unlink(missing_ok=True)
+    if is_teal_now(pid):
+        os.kill(pid, signal.SIGTERM)
+        deadline = time.monotonic() + 5
+        while is_teal_now(pid) and time.monotonic() < deadline:
+            time.sleep(0.2)
+    LEGACY_PIDFILE.unlink(missing_ok=True)
 
 
 def on():
-    if running():
-        return
     STATE.mkdir(parents=True, exist_ok=True)
-    with LOG.open("a") as out:
-        child = subprocess.Popen([sys.argv[0], "run"], stdout=out, stderr=out, start_new_session=True)
-    PIDFILE.write_text(str(child.pid))
+    stop_legacy_daemon()
+    text = launchd.render(Path(sys.argv[0]).absolute(), Path.home(), LOG)
+    launchd.start(launchctl, os.getuid(), launchd.plist_path(Path.home()), text)
 
 
 def off():
-    if running():
-        os.kill(int(PIDFILE.read_text()), signal.SIGTERM)
-    PIDFILE.unlink(missing_ok=True)
+    launchd.stop(launchctl, os.getuid(), launchd.plist_path(Path.home()))
+
+
+def status_line():
+    current = job()
+    if not current:
+        return "teal-now: off"
+    if not current.pid:
+        return f"teal-now: loaded, not running ({current.state})"
+    return f"teal-now: running (pid {current.pid})"
 
 
 def main(argv):
@@ -850,14 +884,14 @@ def main(argv):
     actions = {
         "--on": on,
         "--off": off,
-        "--toggle": lambda: off() if running() else on(),
+        "--toggle": lambda: off() if job() else on(),
         "run": lambda: run("--dry-run" in argv),
         "review": lambda: review(argv[1:]),
         "enrich": lambda: enrich_pass(MusicBrainz(), datetime.now(timezone.utc)),
     }
     if command in actions:
         return actions[command]()
-    print(f"teal-now: running (pid {PIDFILE.read_text()})" if running() else "teal-now: off")
+    print(status_line())
 
 
 if __name__ == "__main__":

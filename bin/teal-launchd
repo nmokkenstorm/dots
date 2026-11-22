@@ -1,0 +1,73 @@
+# teal-launchd: the launchd agent behind `teal-now --on`; loaded by teal-now, not run.
+#
+# Rendering and parsing are pure. The launchctl calls go through a runner the caller injects
+# (args -> (returncode, stdout)), so nothing here shells out by itself.
+
+import plistlib
+from dataclasses import dataclass
+from pathlib import Path
+
+LABEL = "dev.mokkenstorm.teal-now"
+THROTTLE_SECONDS = 30
+
+
+@dataclass(frozen=True)
+class Job:
+    state: str
+    pid: int | None
+
+
+def plist_path(home):
+    return Path(home) / "Library/LaunchAgents" / f"{LABEL}.plist"
+
+
+def render(program, home, log):
+    """The agent definition; launchd does not expand `~`, so every path is absolute."""
+    path = ":".join([f"{home}/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"])
+    return plistlib.dumps(
+        {
+            "Label": LABEL,
+            "ProgramArguments": [str(program), "run"],
+            "EnvironmentVariables": {"PATH": path, "HOME": str(home)},
+            "RunAtLoad": True,
+            "KeepAlive": True,
+            "ThrottleInterval": THROTTLE_SECONDS,
+            "StandardOutPath": str(log),
+            "StandardErrorPath": str(log),
+        }
+    ).decode()
+
+
+def parse_print(text):
+    """The job's state and pid from `launchctl print`, read from its top level only (nested sections repeat the keys)."""
+    top = {}
+    for line in text.splitlines():
+        key, sep, value = line.partition(" = ")
+        if sep and key.startswith("\t") and not key.startswith("\t\t"):
+            top.setdefault(key.strip(), value.strip())
+    state = top.get("state")
+    pid = top.get("pid", "")
+    return Job(state, int(pid) if pid.isdigit() else None) if state else None
+
+
+def load(runner, uid):
+    code, out = runner(["print", f"gui/{uid}/{LABEL}"])
+    return parse_print(out) if code == 0 else None
+
+
+def start(runner, uid, path, text):
+    """Write the plist and bootstrap it; a job that is already loaded is left alone."""
+    if load(runner, uid):
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    code, out = runner(["bootstrap", f"gui/{uid}", str(path)])
+    if code != 0:
+        raise RuntimeError(f"launchctl bootstrap failed ({code}): {out.strip()}")
+
+
+def stop(runner, uid, path):
+    """Unload the job and delete its plist, so it stays off across logins."""
+    if load(runner, uid):
+        runner(["bootout", f"gui/{uid}/{LABEL}"])
+    path.unlink(missing_ok=True)
