@@ -220,7 +220,7 @@ def parser_for(settings):
         return parse_tracklist
     model = load_sibling("teal-tracklist-llm")
     return grounded_parser(model.completer(settings.llm_url, settings.llm_model, settings.llm_timeout_seconds),
-                           model.Cache())
+                           model.Cache(save=save))
 
 
 def load_sibling(name):
@@ -229,6 +229,13 @@ def load_sibling(name):
     module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(module)
     return module
+
+
+atomic = load_sibling("teal-atomic")
+
+
+def save(path, text):
+    atomic.attempt(atomic.write_text, path, text, lambda line: print(line, file=sys.stderr), "tracklist cache")
 
 
 def chapter_entries(chapters):
@@ -351,7 +358,7 @@ def cached(key, produce):
         return cache[key]
     value = produce()
     STATE.mkdir(parents=True, exist_ok=True)
-    CACHE.write_text(json.dumps({**cache, key: value}))
+    save(CACHE, json.dumps({**cache, key: value}))
     return value
 
 

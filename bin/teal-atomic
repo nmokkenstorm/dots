@@ -1,0 +1,31 @@
+# teal-atomic: whole-file writes that a full disk cannot truncate; loaded by the teal tools, not run.
+
+import errno
+import os
+import tempfile
+from pathlib import Path
+
+
+def write_text(path, text):
+    """Temp file beside the target, fsynced, then renamed over it; on any failure the target is untouched."""
+    path = Path(path)
+    descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(descriptor, "w") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(name, path)
+    except BaseException:
+        Path(name).unlink(missing_ok=True)
+        raise
+
+
+def attempt(write, path, text, report, label):
+    """Best effort: a failed write is reported as one line, without the contents, and the caller carries on."""
+    try:
+        write(path, text)
+        return True
+    except OSError as error:
+        report(f"{label} write failed: {errno.errorcode.get(error.errno, 'unknown')}")
+        return False

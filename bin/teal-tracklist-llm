@@ -66,7 +66,8 @@ def completer(url, model, timeout):
 class Cache(dict):
     """Model replies by text hash, kept on disk: the same comment is never read twice."""
 
-    def __init__(self):
+    def __init__(self, save=lambda path, text: path.write_text(text)):
+        self.save = save
         try:
             super().__init__(json.loads(CACHE.read_text()))
         except (OSError, ValueError):
@@ -75,4 +76,4 @@ class Cache(dict):
     def __setitem__(self, key, value):
         super().__setitem__(key, value)
         STATE.mkdir(parents=True, exist_ok=True)
-        CACHE.write_text(json.dumps(self))
+        self.save(CACHE, json.dumps(self))

@@ -82,9 +82,10 @@ def reeds_nudge(count):
 class Queue:
     """review.jsonl, appended by the daemon and rewritten by review; every change happens under one flock."""
 
-    def __init__(self, path, nudge=reeds_nudge):
+    def __init__(self, path, nudge=reeds_nudge, write=lambda path, text: path.write_text(text)):
         self.path = path
         self.nudge = nudge
+        self.write = write
 
     @contextmanager
     def locked(self):
@@ -112,9 +113,7 @@ class Queue:
         gone = {key_of(row) for row in rows}
         with self.locked():
             kept = [row for row in self.load() if key_of(row) not in gone]
-            temporary = self.path.with_suffix(".new")
-            temporary.write_text("".join(json.dumps(row) + "\n" for row in kept))
-            temporary.replace(self.path)
+            self.write(self.path, "".join(json.dumps(row) + "\n" for row in kept))
         self.nudge(len(kept))
 
 

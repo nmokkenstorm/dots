@@ -48,6 +48,19 @@ class OpenCommand(unittest.TestCase):
         self.assertEqual(tr.open_command(["~/bin/b", "{url}"], "u")[0], str(Path.home() / "bin/b"))
 
 
+class Remove(unittest.TestCase):
+    def test_a_failing_writer_leaves_the_queue_intact(self):
+        def full_disk(path, text):
+            raise OSError(28, "No space left on device")
+
+        with tempfile.TemporaryDirectory() as directory:
+            queue = tr.Queue(Path(directory) / "review.jsonl", nudge=lambda count: None, write=full_disk)
+            queue.append(SET)
+            with self.assertRaises(OSError):
+                queue.remove([SET])
+            self.assertEqual(queue.read(), [SET])
+
+
 class CarryOut(unittest.TestCase):
     def test_failed_publishes_stay_held_and_lists_are_updated(self):
         remembered = []

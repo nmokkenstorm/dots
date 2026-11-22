@@ -2,9 +2,15 @@
 
 import importlib.machinery
 import importlib.util
+import errno
+import json
+import os
+import signal
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 PATH = Path(__file__).resolve().parents[1] / "bin" / "teal-now"
 loader = importlib.machinery.SourceFileLoader("teal_now", str(PATH))
@@ -388,6 +394,101 @@ class Enrichment(unittest.TestCase):
         for record in cases:
             with self.subTest(record=record):
                 self.assertIsNone(tn.enriched(record, lambda a, t: found))
+
+
+def full_disk(*_, **__):
+    raise OSError(errno.ENOSPC, "No space left on device")
+
+
+class FullDisk(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        state = Path(self.dir.name)
+        for name in ("STATE", "OUTBOX", "REVIEW", "CACHE", "LOG"):
+            patcher = mock.patch.object(tn, name, state if name == "STATE" else state / name.lower())
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.lines = []
+        logger = mock.patch.object(tn, "log", self.lines.append)
+        logger.start()
+        self.addCleanup(logger.stop)
+        queue = mock.patch.object(tn, "queue_of", lambda: tn.review_queue.Queue(tn.REVIEW, nudge=lambda count: None))
+        queue.start()
+        self.addCleanup(queue.stop)
+        tn.UNSAVED.clear()
+        tn.DELIVERED.clear()
+
+    def test_a_failed_cache_write_is_one_line_and_not_fatal(self):
+        with mock.patch.object(tn, "WRITE", full_disk):
+            self.assertFalse(tn.save(tn.CACHE, {"k": "secret"}, "cache"))
+        self.assertEqual(self.lines, ["cache write failed: ENOSPC"])
+
+    def test_a_play_whose_outbox_write_fails_is_retried(self):
+        play = {"trackName": "Song"}
+        with mock.patch.object(tn, "write_play", lambda record: (False, "offline")), \
+             mock.patch.object(tn, "append_jsonl", full_disk):
+            tn.apply(("play", play), False)
+        self.assertEqual(len(tn.UNSAVED), 1)
+        with mock.patch.object(tn, "write_play", lambda record: (False, "offline")):
+            tn.flush_outbox()
+        self.assertEqual(tn.read_jsonl(tn.OUTBOX), [play])
+        self.assertEqual(tn.UNSAVED, [])
+
+    def test_a_held_play_whose_review_write_fails_is_retried(self):
+        row = {"record": {"trackName": "Song"}, "reason": "no match"}
+        queue = tn.queue_of()
+        disk = [full_disk]
+        flaky = mock.Mock(append=lambda held: disk[0](held) or queue.append(held))
+        with mock.patch.object(tn, "queue_of", lambda: flaky):
+            tn.apply(("review", row), False)
+        self.assertEqual(len(tn.UNSAVED), 1)
+        disk[0] = lambda held: None
+        with mock.patch.object(tn, "write_play", lambda record: (False, "offline")):
+            tn.flush_outbox()
+        self.assertEqual(tn.UNSAVED, [])
+        self.assertEqual(queue.read(), [row])
+
+    def test_a_failed_outbox_rewrite_does_not_republish(self):
+        tn.append_jsonl(tn.OUTBOX, {"trackName": "Song"})
+        published = []
+        send = lambda record: (published.append(record) or True, "")
+        with mock.patch.object(tn, "write_play", send), mock.patch.object(tn, "WRITE", full_disk):
+            tn.flush_outbox()
+            tn.flush_outbox()
+        self.assertEqual(published, [{"trackName": "Song"}])
+        with mock.patch.object(tn, "write_play", send):
+            tn.flush_outbox()
+        self.assertEqual(tn.read_jsonl(tn.OUTBOX), [])
+
+    def test_goat_temp_file_failure_is_a_failed_publish_not_a_crash(self):
+        with mock.patch.object(tn.tempfile, "NamedTemporaryFile", full_disk):
+            self.assertEqual(tn.goat_with(["record", "create"], {}), (False, "record file: ENOSPC"))
+
+
+class RunLoop(unittest.TestCase):
+    def test_an_exception_in_one_step_does_not_end_run(self):
+        with tempfile.TemporaryDirectory() as directory:
+            reader, writer = os.pipe()
+            os.write(writer, b'{"type": "data", "payload": {"title": "a"}}\n{"type": "data", "payload": {"title": "b"}}\n')
+            os.close(writer)
+            stream = mock.Mock(stdout=os.fdopen(reader, "r"), poll=lambda: None)
+            outcomes = [RuntimeError("boom"), (None, [])]
+            calls = []
+
+            def step(*args, **kwargs):
+                calls.append(args[1]["title"])
+                outcome = outcomes.pop(0)
+                return outcome if isinstance(outcome, tuple) else (_ for _ in ()).throw(outcome)
+
+            lines = []
+            previous = signal.getsignal(signal.SIGTERM)
+            self.addCleanup(signal.signal, signal.SIGTERM, previous)
+            with mock.patch.object(tn, "STATE", Path(directory)), mock.patch.object(tn, "log", lines.append), \
+                 mock.patch.object(tn.subprocess, "Popen", lambda *a, **k: stream), mock.patch.object(tn, "step", step):
+                tn.run(True)
+            self.assertEqual(calls, ["a", "b"])
+            self.assertTrue(any("cycle failed" in line and "boom" in line for line in lines))
 
 
 if __name__ == "__main__":

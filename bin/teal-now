@@ -34,6 +34,7 @@ State, log, cache, outbox and review queue: ~/.local/state/teal-now/ (TEAL_NOW_S
 its stdout and stderr to teal-now.log there. The agent plist: ~/Library/LaunchAgents/dev.mokkenstorm.teal-now.plist
 """
 
+import errno
 import json
 import os
 import re
@@ -77,6 +78,7 @@ def load_sibling(name):
 tracklist = load_sibling("teal-tracklist")
 review_queue = load_sibling("teal-review")
 launchd = load_sibling("teal-launchd")
+atomic = load_sibling("teal-atomic")
 CONFIG = Path(os.environ.get("TEAL_NOW_CONFIG", Path.home() / ".config/teal-now/config.json"))
 STATE = Path(os.environ.get("TEAL_NOW_STATE", Path.home() / ".local/state/teal-now"))
 LEGACY_PIDFILE = STATE / "teal-now.pid"
@@ -498,9 +500,23 @@ def merge(snapshot, event):
 
 
 def log(line):
-    STATE.mkdir(parents=True, exist_ok=True)
-    with LOG.open("a") as handle:
-        handle.write(f"{iso(datetime.now(timezone.utc))} {line}\n")
+    stamped = f"{iso(datetime.now(timezone.utc))} {line}"
+    try:
+        STATE.mkdir(parents=True, exist_ok=True)
+        with LOG.open("a") as handle:
+            handle.write(stamped + "\n")
+    except OSError:
+        print(stamped, file=sys.stderr)
+
+
+WRITE = atomic.write_text
+UNSAVED = []
+DELIVERED = set()
+
+
+def save(path, value, label):
+    """Best-effort JSON state: a failed write is logged and the in-memory copy carries on."""
+    return atomic.attempt(WRITE, path, json.dumps(value), log, label)
 
 
 def read_jsonl(path):
@@ -508,7 +524,7 @@ def read_jsonl(path):
 
 
 def write_jsonl(path, rows):
-    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    WRITE(path, "".join(json.dumps(row) + "\n" for row in rows))
 
 
 def append_jsonl(path, row):
@@ -550,7 +566,7 @@ class MusicBrainz:
                 self.art[release_id] = error.code < 400
             except OSError:
                 return True
-            ART.write_text(json.dumps(self.art))
+            save(ART, self.art, "cover-art")
         return self.art[release_id]
 
     def preferred(self):
@@ -562,7 +578,7 @@ class MusicBrainz:
     def remember(self, match, candidates):
         """Learn the canonical name and id of every credited artist, and pin the album (release group) to this edition."""
         self.artists.update({normalise(a.name): [a.name, a.mbid] for a in match.artists if a.mbid})
-        ARTISTS.write_text(json.dumps(self.artists))
+        save(ARTISTS, self.artists, "artists")
         group = next((r.get("release-group", {}).get("id") for c in candidates for r in c.get("releases") or []
                       if r.get("id") == match.release), None)
         if not group:
@@ -572,7 +588,7 @@ class MusicBrainz:
         except (OSError, ValueError):
             editions = {}
         editions.setdefault(group, match.release)
-        EDITIONS.write_text(json.dumps(editions))
+        save(EDITIONS, editions, "editions")
 
     def artist(self, name):
         known = self.artists.get(normalise(name))
@@ -600,7 +616,7 @@ class MusicBrainz:
             self.failed = True
             return []
         self.cache[key] = candidates
-        CACHE.write_text(json.dumps(self.cache))
+        save(CACHE, self.cache, "cache")
         return candidates
 
 
@@ -611,10 +627,13 @@ def goat(args):
 
 def goat_with(args, record):
     """goat record update only reads a file path, so both writes go through one."""
-    with tempfile.NamedTemporaryFile("w", suffix=".json", dir=STATE, delete=True) as handle:
-        json.dump(record, handle)
-        handle.flush()
-        return goat([*args, handle.name])
+    try:
+        with tempfile.NamedTemporaryFile("w", suffix=".json", dir=STATE, delete=True) as handle:
+            json.dump(record, handle)
+            handle.flush()
+            return goat([*args, handle.name])
+    except OSError as error:
+        return False, f"record file: {errno.errorcode.get(error.errno, 'unknown')}"
 
 
 def write_status(record):
@@ -660,7 +679,7 @@ def enrich_pass(lookup, now):
         if record is not None:
             updated, err = goat_with(["record", "update", "--no-validate", "-r", rkey], record)
             log(f"enriched {rkey} {record['trackName']!r}" if updated else f"enrich {rkey} failed: {err}")
-    ENRICH_TRIED.write_text(json.dumps(tried))
+    save(ENRICH_TRIED, tried, "enrich-tried")
 
 
 _did = None
@@ -675,8 +694,36 @@ def goat_did():
     return _did
 
 
+def keep(add, row):
+    """Append a play or held row to its file; when the disk refuses, hold it in memory for the next flush."""
+    try:
+        add(row)
+    except OSError as error:
+        log(f"keeping a row in memory, write failed: {errno.errorcode.get(error.errno, 'unknown')}")
+        UNSAVED.append((add, row))
+
+
 def flush_outbox():
-    write_jsonl(OUTBOX, [record for record in read_jsonl(OUTBOX) if not write_play(record)[0]])
+    pending = [*UNSAVED]
+    UNSAVED.clear()
+    for add, row in pending:
+        keep(add, row)
+    records = read_jsonl(OUTBOX)
+    left = [record for record in records if json.dumps(record) not in DELIVERED and not deliver(record)]
+    try:
+        write_jsonl(OUTBOX, left)
+    except OSError as error:
+        log(f"outbox write failed: {errno.errorcode.get(error.errno, 'unknown')}")
+        return
+    DELIVERED.clear()
+
+
+def deliver(record):
+    """Published records are remembered until the outbox rewrite lands, so a failed rewrite cannot republish them."""
+    published = write_play(record)[0]
+    if published:
+        DELIVERED.add(json.dumps(record))
+    return published
 
 
 def apply(effect, dry_run):
@@ -685,7 +732,7 @@ def apply(effect, dry_run):
         print(json.dumps({"effect": kind, "record": payload[0] if payload else None}), flush=True)
         return
     if kind == "review":
-        queue_of().append(payload[0])
+        keep(queue_of().append, payload[0])
         return
     ok, err = {
         "status": lambda: write_status(payload[0]),
@@ -695,7 +742,17 @@ def apply(effect, dry_run):
     if not ok:
         log(f"{kind} failed: {err}")
         if kind == "play":
-            append_jsonl(OUTBOX, payload[0])
+            keep(lambda row: append_jsonl(OUTBOX, row), payload[0])
+
+
+def apply_safely(effect, dry_run):
+    """One effect failing must not cost the rest of the cycle; a play that could not be applied is kept for retry."""
+    try:
+        apply(effect, dry_run)
+    except Exception as error:
+        log(f"{effect[0]} effect failed: {type(error).__name__}: {error}")
+        if effect[0] == "play":
+            keep(lambda row: append_jsonl(OUTBOX, row), effect[1])
 
 
 def load_config():
@@ -753,25 +810,28 @@ def run(dry_run_flag):
         while stream.poll() is None:
             ready, _, _ = select.select([stream.stdout], [], [], TICK_SECONDS)
             now = datetime.now(timezone.utc)
-            if ready:
-                line = stream.stdout.readline()
-                if not line:
-                    break
-                first = not snapshot
-                try:
-                    snapshot = merge(snapshot, json.loads(line))
-                except ValueError:
-                    continue
-                play, effects = step(play, snapshot, now, policy, judge, late=first)
-            else:
-                play, effects = tick(play, now)
-                if not dry_run:
-                    flush_outbox()
-                if not dry_run and time.monotonic() - last_enrich > ENRICH_EVERY_SECONDS:
-                    last_enrich = time.monotonic()
-                    enrich_pass(lookup, now)
-            for effect in [expanded for effect in effects for expanded in expand(effect)]:
-                apply(effect, dry_run)
+            try:
+                if ready:
+                    line = stream.stdout.readline()
+                    if not line:
+                        break
+                    first = not snapshot
+                    try:
+                        snapshot = merge(snapshot, json.loads(line))
+                    except ValueError:
+                        continue
+                    play, effects = step(play, snapshot, now, policy, judge, late=first)
+                else:
+                    play, effects = tick(play, now)
+                    if not dry_run:
+                        flush_outbox()
+                    if not dry_run and time.monotonic() - last_enrich > ENRICH_EVERY_SECONDS:
+                        last_enrich = time.monotonic()
+                        enrich_pass(lookup, now)
+                for effect in [expanded for effect in effects for expanded in expand(effect)]:
+                    apply_safely(effect, dry_run)
+            except Exception as error:
+                log(f"cycle failed, carrying on: {type(error).__name__}: {error}")
     finally:
         if play is not None and play.playing_since is not None and isinstance(play.verdict, Music):
             apply(("clear_status",), dry_run)
@@ -783,7 +843,7 @@ def run(dry_run_flag):
 
 
 def queue_of():
-    return review_queue.Queue(REVIEW)
+    return review_queue.Queue(REVIEW, write=lambda path, text: WRITE(path, text))
 
 
 def review_list(queue):
