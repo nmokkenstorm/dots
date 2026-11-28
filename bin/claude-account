@@ -38,12 +38,12 @@ account() {
   esac
 }
 
-# Work stays on the default config dir with CLAUDE_CONFIG_DIR unset: setting it, even
-# to ~/.claude, changes the keychain entry Claude Code reads its login from.
+# Work sets CLAUDE_CONFIG_DIR too, so unset only ever means claude started outside the hook.
+# Setting it moves the keychain entry Claude Code reads its login from: one /login per account.
 env_lines() {
   local name
   name="$(account "$1")"
-  [[ "$name" == work ]] && echo "unset CLAUDE_CONFIG_DIR" || printf "export CLAUDE_CONFIG_DIR='%s'\n" "$personal_dir"
+  printf "export CLAUDE_CONFIG_DIR='%s'\n" "$([[ "$name" == work ]] && echo "$HOME/.claude" || echo "$personal_dir")"
 }
 
 [[ "${1:-}" == --env ]] && { env_lines "${2:-$PWD}"; exit 0; }

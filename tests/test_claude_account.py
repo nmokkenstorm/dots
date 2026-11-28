@@ -59,7 +59,7 @@ class ClaudeAccountTests(unittest.TestCase):
 
     def test_env_lines(self):
         cases = [
-            ("Developer/client/app", "unset CLAUDE_CONFIG_DIR\n"),
+            ("Developer/client/app", f"export CLAUDE_CONFIG_DIR='{self.home}/.claude'\n"),
             ("Developer/other/app", f"export CLAUDE_CONFIG_DIR='{self.home}/.claude-personal'\n"),
         ]
         for sub, expected in cases:
