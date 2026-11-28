@@ -296,3 +296,11 @@ command -v fnox >/dev/null 2>&1 && eval "$(fnox activate zsh)"
 
 # Client-specific shell config, kept out of this public repo
 [[ -r ~/.config/dots-private/zshrc ]] && source ~/.config/dots-private/zshrc
+
+# Claude account per directory (work roots from the private overlay above); see bin/claude-account
+if command -v claude-account >/dev/null 2>&1; then
+  _claude_account() { eval "$(claude-account --env)"; }
+  autoload -Uz add-zsh-hook
+  add-zsh-hook chpwd _claude_account
+  _claude_account
+fi

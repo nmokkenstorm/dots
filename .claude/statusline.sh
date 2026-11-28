@@ -38,7 +38,12 @@ if [ "$PCT" -ge 90 ]; then BAR_COLOR="$RED"
 elif [ "$PCT" -ge 70 ]; then BAR_COLOR="$YELLOW"
 else BAR_COLOR="$GREEN"; fi
 
-printf '%b\n' "${DIM}[${MODEL}]${RESET} ${PROJECT}${GIT_INFO} ${DIM}|${RESET} ${BAR_COLOR}${PCT}%${RESET}"
+# The config dir is what selects the login, so the marker reads it: unset is the default
+# ~/.claude (work), ~/.claude-<name> is <name>.
+CONFIG_DIR="${CLAUDE_CONFIG_DIR%/}"
+ACCOUNT_NAME="${CONFIG_DIR:+${CONFIG_DIR##*/.claude-}}"
+ACCOUNT="${DIM}[${ACCOUNT_NAME:-work}]${RESET} "
+printf '%b\n' "${ACCOUNT}${DIM}[${MODEL}]${RESET} ${PROJECT}${GIT_INFO} ${DIM}|${RESET} ${BAR_COLOR}${PCT}%${RESET}"
 
 # Delegate to project-local statusline script if present (avoid self-recursion)
 if [ -n "$PROJECT_DIR" ]; then

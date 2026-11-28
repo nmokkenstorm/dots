@@ -1,0 +1,50 @@
+#!/bin/bash
+# Pick the Claude account for a directory: work under a work root, personal everywhere else.
+#
+#   claude-account [dir]         print work or personal (dir defaults to $PWD)
+#   claude-account --env [dir]   print the shell lines that select it, for eval in a chpwd hook
+#
+# Work roots come from CLAUDE_WORK_ROOTS (colon-separated, set in the private overlay);
+# CLAUDE_ACCOUNT=work|personal overrides the directory.
+
+set -euo pipefail
+
+personal_dir="$HOME/.claude-personal"
+
+physical() {
+  (cd "$1" 2>/dev/null && pwd -P) || echo "$1"
+}
+
+under() {
+  local dir="$1" root
+  root="$(physical "$2")"
+  [[ -n "$2" && ( "$dir" == "$root" || "$dir" == "$root"/* ) ]]
+}
+
+by_directory() {
+  local dir root
+  dir="$(physical "$1")"
+  while IFS= read -r root; do
+    under "$dir" "$root" && { echo work; return; }
+  done < <(tr ':' '\n' <<<"${CLAUDE_WORK_ROOTS:-}")
+  echo personal
+}
+
+account() {
+  case "${CLAUDE_ACCOUNT:-}" in
+    "") by_directory "$1" ;;
+    work | personal) echo "$CLAUDE_ACCOUNT" ;;
+    *) echo "claude-account: CLAUDE_ACCOUNT must be work or personal, got: $CLAUDE_ACCOUNT" >&2; exit 64 ;;
+  esac
+}
+
+# Work stays on the default config dir with CLAUDE_CONFIG_DIR unset: setting it, even
+# to ~/.claude, changes the keychain entry Claude Code reads its login from.
+env_lines() {
+  local name
+  name="$(account "$1")"
+  [[ "$name" == work ]] && echo "unset CLAUDE_CONFIG_DIR" || printf "export CLAUDE_CONFIG_DIR='%s'\n" "$personal_dir"
+}
+
+[[ "${1:-}" == --env ]] && { env_lines "${2:-$PWD}"; exit 0; }
+account "${1:-$PWD}"
