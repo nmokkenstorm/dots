@@ -1,0 +1,24 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check bash syntax
+        run: |
+          bash -n install.sh bin/bar-lib
+          for f in bin/*; do
+            [ -f "$f" ] || continue
+            head -n 1 "$f" | grep -q 'bash' && bash -n "$f"
+          done
+
+      - name: Run test suite
+        run: python3 -m unittest discover -s tests -v
