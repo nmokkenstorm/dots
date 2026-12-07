@@ -1,0 +1,22 @@
+#!/bin/sh
+# tmux-prefix: set C-a over SSH (avoids colliding with local C-s), C-s locally.
+set -eu
+
+target="${1:-}"
+if [ -n "$target" ]; then
+  line=$(tmux show-environment -t "$target" SSH_CONNECTION 2>/dev/null || true)
+else
+  line=$(tmux show-environment SSH_CONNECTION 2>/dev/null || true)
+fi
+
+case "$line" in
+  SSH_CONNECTION=?*) ssh=1 ;;
+  -SSH_CONNECTION) ssh=0 ;;
+  *) [ -n "${SSH_CONNECTION:-}" ] && ssh=1 || ssh=0 ;;
+esac
+
+if [ "$ssh" = 1 ]; then
+  tmux unbind-key C-s \; set-option -g prefix C-a \; bind-key C-a send-prefix
+else
+  tmux unbind-key C-a \; set-option -g prefix C-s \; bind-key C-s send-prefix
+fi
