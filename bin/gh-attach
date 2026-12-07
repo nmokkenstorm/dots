@@ -1,0 +1,130 @@
+#!/usr/bin/env -S uv run --native-tls --quiet --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["playwright>=1.49"]
+# ///
+"""Upload files through GitHub's comment uploader and print image markdown for them.
+
+  gh-attach login                      sign in once, in a visible Chrome window
+  gh-attach <owner/repo> <file>...     upload, print one markdown image line per file
+  gh-attach <github page url> <file>... same, using that page's comment box
+
+GitHub has no API for attachments, so this drives the web uploader. Attachments in
+private repos stay private, and nothing is ever submitted.
+"""
+
+import os
+import re
+import sys
+import time
+from pathlib import Path
+
+IMAGE = re.compile(r'!\[[^\]]*\]\((?P<md>[^)\s]+)\)|<img\b[^>]*\bsrc="(?P<html>[^"]+)"')
+REPO = re.compile(r"^[\w.-]+/[\w.-]+$")
+GITHUB_PAGE = re.compile(r"^https://github\.com/[\w.-]+/[\w.-]+/")
+UPLOAD_TIMEOUT_S = 120
+NOT_SIGNED_IN = 2
+
+
+def attachment_urls(text: str) -> list[str]:
+    return [m["md"] or m["html"] for m in IMAGE.finditer(text)]
+
+
+def page_url(target: str) -> str:
+    if REPO.match(target):
+        return f"https://github.com/{target}/issues/new"
+    if GITHUB_PAGE.match(target):
+        return target
+    raise ValueError(f"expected owner/repo or a https://github.com/ page, got {target!r}")
+
+
+def profile_dir() -> Path:
+    state = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local/state")
+    return Path(state) / "gh-attach" / "profile"
+
+
+def markdown_line(file: Path, url: str) -> str:
+    return f"![{file.stem}]({url})"
+
+
+def browser(playwright, headless: bool):
+    return playwright.chromium.launch_persistent_context(str(profile_dir()), channel="chrome", headless=headless)
+
+
+def signed_in_as(page) -> str:
+    login = page.locator('meta[name="user-login"]')
+    return (login.get_attribute("content") or "") if login.count() else ""
+
+
+def login() -> int:
+    from playwright.sync_api import sync_playwright
+
+    profile_dir().mkdir(parents=True, exist_ok=True)
+    with sync_playwright() as p:
+        context = browser(p, headless=False)
+        page = context.new_page()
+        page.goto("https://github.com/login")
+        user = wait_for_login(page)
+        context.close()
+    print(f"signed in as {user}")
+    return 0
+
+
+def wait_for_login(page) -> str:
+    while True:
+        try:
+            user = signed_in_as(page)
+        except Exception:
+            user = ""
+        if user:
+            return user
+        time.sleep(1)
+
+
+def upload_one(page, box, file_input, file: Path) -> str:
+    before = len(attachment_urls(box.input_value()))
+    file_input.set_input_files(str(file))
+    deadline = time.monotonic() + UPLOAD_TIMEOUT_S
+    while time.monotonic() < deadline:
+        urls = attachment_urls(box.input_value())
+        if len(urls) > before:
+            return urls[-1]
+        page.wait_for_timeout(250)
+    raise TimeoutError(f"upload of {file} did not finish within {UPLOAD_TIMEOUT_S}s")
+
+
+def upload(target: str, files: list[Path]) -> int:
+    from playwright.sync_api import sync_playwright
+
+    missing = [str(f) for f in files if not f.is_file()]
+    if missing:
+        print(f"no such file: {', '.join(missing)}", file=sys.stderr)
+        return 1
+    with sync_playwright() as p:
+        context = browser(p, headless=True)
+        page = context.new_page()
+        page.goto(page_url(target))
+        if not signed_in_as(page):
+            context.close()
+            print("not signed in to GitHub; run: gh-attach login", file=sys.stderr)
+            return NOT_SIGNED_IN
+        box = page.locator("textarea").first
+        file_input = page.locator('input[type="file"]').first
+        lines = [markdown_line(f, upload_one(page, box, file_input, f)) for f in files]
+        box.fill("")
+        context.close()
+    print("\n".join(lines))
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    if argv[:1] == ["login"]:
+        return login()
+    if len(argv) < 2:
+        print(__doc__.strip(), file=sys.stderr)
+        return 1
+    return upload(argv[0], [Path(a) for a in argv[1:]])
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
