@@ -27,13 +27,22 @@ set_hold() {
   mv "$hold_file.tmp" "$hold_file"
 }
 
+# BSD date on macOS, GNU date on the Linux CI runner that runs the tests.
+normalised() {
+  date -j -f %Y-%m-%d "$1" +%F 2>/dev/null || date -d "$1" +%F 2>/dev/null
+}
+
+year_after() {
+  date -j -v+1y -f %Y-%m-%d "$1" +%F 2>/dev/null || date -d "$1 +1 year" +%F
+}
+
 # A real calendar date from today to a year ahead: string comparison of dates is
 # only safe on dates that exist, and a typo in the year would hold for good.
 valid_date() {
   local normal limit
-  normal="$(date -j -f %Y-%m-%d "$1" +%F 2>/dev/null)" && [[ "$normal" == "$1" ]] ||
+  normal="$(normalised "$1")" && [[ "$normal" == "$1" ]] ||
     { echo "not a date (YYYY-MM-DD): $1" >&2; exit 64; }
-  limit="$(date -j -v+1y -f %Y-%m-%d "$today" +%F)"
+  limit="$(year_after "$today")"
   [[ ! "$1" < "$today" && ! "$1" > "$limit" ]] ||
     { echo "hold date must be between $today and $limit: $1" >&2; exit 64; }
 }

@@ -35,7 +35,8 @@ watermark="$state/last-tick"
 now="${ZSCALER_SCHEDULE_NOW:-$(date '+%Y-%m-%d %H:%M')}"
 today="${now%% *}"
 clock="${now##* }"
-weekday="$(date -j -f %Y-%m-%d "$today" +%u)"
+# BSD date on macOS, GNU date on the Linux CI runner that runs the tests.
+weekday="$(date -j -f %Y-%m-%d "$today" +%u 2>/dev/null || date -d "$today" +%u)"
 retry_delay="${ZSCALER_SCHEDULE_RETRY_DELAY:-5}"
 
 log() { echo "$now $*"; }
