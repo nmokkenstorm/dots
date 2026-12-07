@@ -75,6 +75,7 @@ Default: no comment at all. Write one only when the WHY is non-obvious (hidden c
 - Nested or chained ternaries (`a ? x : b ? y : z`): the if/else ban is not a licence to rebuild it as one expression. Three or more outcomes go to guard clauses in a small named function, an object map, or `match` on a union
 - switch statements (use object maps or pattern matching); for discriminated unions, the `match` helper in Data modelling keeps exhaustiveness without the statement form
 - for loops (use map, filter, reduce, forEach)
+- Spreading arrays together (`[...a, ...b]`, `[...a, x]`): use `a.concat(b)` / `a.concat(x)`. Spread stays for copying into a new literal where nothing is being joined, and for function arguments
 - Scope: these are TS/JS-first rules. Where another language's idiom disagrees (foreach in PHP, switch expressions in C#, case in Gleam), the language's idiom wins
 
 ### Tests
@@ -87,6 +88,18 @@ Default: no comment at all. Write one only when the WHY is non-obvious (hidden c
 - Prefer Result/Either types over throwing, even in languages without native support. A Result is what a parser returns (see Data modelling): the boundary parses into one, the interior gets already-narrowed types
 - A repo's own error convention beats this default: where it throws typed errors mapped in one place (for example NestJS services with a global exception filter), follow that and leave `Result` out
 - When throwing is genuinely right, prefer a `raise(message)` expression helper over bare `throw new Error(message)`: `raise` returns `never`, so it composes in ternaries, `??` chains, and implicit returns. Use the project's existing helper; if absent, inline `const raise = (m: string): never => { throw new Error(m) }`. Bare `throw` is fine inside `if`-guards where the statement form reads cleaner
+
+### Shell Scripts
+
+A shell script is code and gets the same readability bar; density is not cleverness.
+
+- `set -euo pipefail`, and ShellCheck clean apart from documented false positives
+- Name each step: one small function per query or phase (`rendered`, `references`, `declared`), so the body reads as a pipeline of named parts, not one long expression
+- An awk, jq or yq program longer than a few lines goes in its own file (`check.awk`, `-f`) or a named function, never a quoted string spanning a screen. Inside it, give fields names (`ref_kind = $4`) instead of carrying `$4` and `$5` through the logic, one statement per line, and no one-line `if { } else { }` chains
+- Header comment: a usage line plus one sentence of why, wrapped. The rule list belongs in the README or the code, not a 250-character line
+- No invisible characters doing work: a literal tab in a `sed` replacement or a non-breaking space is a bug waiting for an editor. Use the tool's own escape (`"\t"` in yq or awk) or the tool's built-in (`filename` in yq) instead
+- Scripts people run locally stay compatible with macOS's `/bin/bash` 3.2: no `mapfile`/`readarray`, associative arrays, `${var,,}` or `|&`; use `while IFS= read -r` loops. Check with `/bin/bash script.sh`, not the Homebrew bash
+- A refactor of a check or test script proves itself: capture the old output for every case first, then diff the new output against it
 
 ## Workflow
 
@@ -101,7 +114,9 @@ Default: no comment at all. Write one only when the WHY is non-obvious (hidden c
 - Preferred repo shape is bare-worktree: `~/Developer/<org>/<repo>/` containing `.bare` (bare git dir, `.git` file points at it), `main/` (worktree of the default branch), `.worktrees/` (all other worktrees), and optionally `docs/`. cv-generator is the reference example
 - Worktrees ALWAYS go in the repo's `.worktrees/` folder: `git worktree add .worktrees/<branch>`. Never create them as sibling directories next to the checkout. In classic single-checkout repos, `.worktrees/` lives inside the checkout and is ignored via `~/.globalgitignore`
 - Ticket-backed branch names and worktree directories must include a short kebab-case description after the ticket key: `feature/som-123-short-description` and `.worktrees/som-123-short-description`, never bare `feature/som-123` or `.worktrees/som-123`
-- Remove worktrees (`git worktree remove`) and delete their branches once merged; stale worktrees don't linger
+- Retire a worktree as soon as its work lands: once the PR is merged or its remote branch is gone, `git worktree remove` it and delete the local branch in that same session, not "later". Before removing, check for uncommitted changes and unpushed commits; if there are any, ask instead of removing
+- When starting work in a repo, list its worktrees whose branch is merged or gone upstream and offer to retire them; this is what keeps `~/Developer` from holding hundreds of dead checkouts (500 of them filled the disk on 2026-11-25)
+- Build output in a worktree idle for 7+ days (`node_modules`, `.next`, `.turbo`, `dist`, `.venv`, `target`, `obj`) is disposable and gets swept; never keep anything there that can't be regenerated
 
 ### Formatting
 
@@ -176,6 +191,7 @@ Default: no comment at all. Write one only when the WHY is non-obvious (hidden c
 - Trackers and chat get the same rule as PR comments: no comments, status moves, field edits, or messages in ClickUp, Jira, Linear, or Slack unless Niels explicitly asks for that specific change in the current session
 - Approvals expire. Before acting on a yes to an external change (post, push, merge, prod approval, ticket edit), check when the question was asked and answered against the current date. If it predates the current working session, or the context has moved since, treat it as outdated and ask again
 - Briefs for spawned agents and pane sessions carry both rules verbatim; a subagent cannot see the conversation where the yes was given
+- Read back everything written to an external system before calling it done: PR titles and bodies, PR and issue comments, tickets, Slack messages, mail drafts, wiki pages. Fetch the rendered result from the service (`gh pr view`, `tg pr view`, the tracker's get call, the draft itself), not the text that was sent, and check markdown rendering, escaped newlines (`\n` showing as literal text), broken links and ticket references, list and code block layout, mentions, and the em-dash rule. Fix what is off in the same session; a write that was never read back is not verified
 
 ### Tmux Pane Titles
 
