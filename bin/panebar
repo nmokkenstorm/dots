@@ -1,0 +1,12 @@
+#!/bin/sh
+# panebar: the Gleam pane-border daemon in gleam/, run from its erlang-shipment.
+set -eu
+self=$(readlink -f "$0")
+ship="$(dirname "$(dirname "$self")")/gleam/build/erlang-shipment"
+[ -d "$ship" ] || { echo "panebar: not built; run install.sh or (cd gleam && gleam export erlang-shipment)" >&2; exit 1; }
+if [ "${1:-}" = "--on" ]; then
+  tmux has-session 2>/dev/null || exit 0
+  nohup "$self" --daemon >/dev/null 2>&1 &
+  exit 0
+fi
+exec erl -pa "$ship"/*/ebin -noshell -eval 'panebar:main(), erlang:halt().' -extra "$@"

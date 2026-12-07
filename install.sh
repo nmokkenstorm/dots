@@ -183,12 +183,12 @@ if command -v swiftc &> /dev/null; then
     swiftc -O -o ~/.local/bin/setout "$root/audio/setout.swift"
 fi
 
-# Gleam tools (researchmon) run from an erlang-shipment built in place
+# Gleam tools (researchmon, panebar) run from an erlang-shipment built in place
 if command -v gleam &> /dev/null; then
     (cd "$root/gleam" && gleam export erlang-shipment > /dev/null)
 fi
 
-for tool in bar bar-lib bar-sys bar-pr bar-reeds bar-music teal-now researchmon statmon throb train glab-merge codex-wt zscaler-hold codex-watch agents-md transcribe-call call-devices; do
+for tool in bar bar-lib bar-sys bar-pr bar-reeds bar-music teal-now researchmon panebar tmux-prefix statmon throb train glab-merge codex-wt zscaler-hold codex-watch agents-md transcribe-call call-devices; do
   ln -sf "$root/bin/$tool" ~/.local/bin/"$tool"
 done
 
