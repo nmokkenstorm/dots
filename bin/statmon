@@ -62,13 +62,14 @@ case "${1:-}" in
   --on)
     running && exit 0
     (
+      trap '' HUP
       trap 'rm -f "$PIDFILE"' EXIT
       while tmux has-session 2>/dev/null; do
         sample_macmon
         sample_net
         sleep "$INTERVAL"
       done
-    ) >/dev/null 2>&1 &
+    ) </dev/null >/dev/null 2>&1 &
     echo $! >"$PIDFILE"
     exit 0 ;;
   --off)

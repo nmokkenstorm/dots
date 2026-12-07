@@ -1,0 +1,130 @@
+# teal-review: the held-play queue behind `teal-now review`; loaded by teal-now, not run.
+#
+# The queue file is shared with the daemon, so every change goes through Queue under one flock. The interactive
+# pane is Gleam (gleam/src/teal_review.gleam) and changes the queue only through `teal-now review decide`.
+
+import fcntl
+import json
+import os
+import subprocess
+import tomllib
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+
+SETTINGS = Path(os.environ.get("TEAL_NOW_SETTINGS", Path.home() / ".config/teal-now/settings.toml"))
+TOPIC = "teal.review"
+
+
+@dataclass(frozen=True)
+class Settings:
+    open_command: tuple = ("open", "{url}")
+
+
+def parse_settings(table):
+    unknown = set(table) - {"open_command"}
+    if unknown:
+        raise ValueError(f"unknown [review] settings: {', '.join(sorted(unknown))}")
+    command = table.get("open_command", Settings.open_command)
+    if not isinstance(command, (list, tuple)) or not all(isinstance(part, str) for part in command) or "{url}" not in command:
+        raise ValueError('[review] open_command must be a list of strings containing "{url}"')
+    return Settings(open_command=tuple(command))
+
+
+def load_settings(path=None):
+    try:
+        with (path or SETTINGS).open("rb") as handle:
+            return parse_settings(tomllib.load(handle).get("review", {}))
+    except FileNotFoundError:
+        return Settings()
+
+
+def open_command(command, url):
+    return [os.path.expanduser(part.replace("{url}", url)) for part in command]
+
+
+@dataclass(frozen=True)
+class Decision:
+    publish: tuple
+    drop: tuple
+    allow: tuple
+    deny: tuple
+
+
+def first_artist(row):
+    return ((row["record"].get("artists") or [{}])[0]).get("artistName", "")
+
+
+def decide(rows, approve, remember):
+    artists = tuple(dict.fromkeys(name for name in map(first_artist, rows) if name)) if remember else ()
+    return Decision(
+        publish=rows if approve else (),
+        drop=() if approve else rows,
+        allow=artists if approve else (),
+        deny=() if approve else artists,
+    )
+
+
+def key_of(row):
+    return json.dumps(row, sort_keys=True)
+
+
+def reeds_nudge(count):
+    """Best-effort: a waiting queue shows up as needs-user in bar-reeds and the dashboard, an empty one tombstones."""
+    body = json.dumps({"held": count, "msg": f"{count} teal plays held for review" if count else "review queue empty"})
+    try:
+        subprocess.run(["reeds", "pub", TOPIC, body, "needs-user" if count else "done"], capture_output=True,
+                       timeout=5, env={**os.environ, "REEDS_SENDER": "teal-now"})
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+class Queue:
+    """review.jsonl, appended by the daemon and rewritten by review; every change happens under one flock."""
+
+    def __init__(self, path, nudge=reeds_nudge, write=lambda path, text: path.write_text(text)):
+        self.path = path
+        self.nudge = nudge
+        self.write = write
+
+    @contextmanager
+    def locked(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.with_suffix(".lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield
+
+    def load(self):
+        return [json.loads(line) for line in self.path.read_text().splitlines() if line.strip()] if self.path.exists() else []
+
+    def read(self):
+        with self.locked():
+            return self.load()
+
+    def append(self, row):
+        with self.locked():
+            with self.path.open("a") as handle:
+                handle.write(json.dumps(row) + "\n")
+            count = len(self.load())
+        self.nudge(count)
+
+    def remove(self, rows):
+        """By content, not position: the daemon may have appended since the rows were read."""
+        gone = {key_of(row) for row in rows}
+        with self.locked():
+            kept = [row for row in self.load() if key_of(row) not in gone]
+            self.write(self.path, "".join(json.dumps(row) + "\n" for row in kept))
+        self.nudge(len(kept))
+
+
+def carry_out(queue, decision, publish, remember):
+    """Publishes and remembers; a play that fails to publish stays held. Returns a one-line outcome."""
+    failed = [row for row in decision.publish if not publish(row["record"])[0]]
+    done = [row for row in (*decision.publish, *decision.drop) if row not in failed]
+    for name in decision.allow:
+        remember("allow", name)
+    for name in decision.deny:
+        remember("deny", name)
+    queue.remove(done)
+    verb = "approved" if decision.publish else "rejected"
+    return f"{verb} {len(done)}" + (f", {len(failed)} failed to publish and stay held" if failed else "")

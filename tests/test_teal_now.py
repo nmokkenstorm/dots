@@ -2,9 +2,15 @@
 
 import importlib.machinery
 import importlib.util
+import errno
+import json
+import os
+import signal
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 PATH = Path(__file__).resolve().parents[1] / "bin" / "teal-now"
 loader = importlib.machinery.SourceFileLoader("teal_now", str(PATH))
@@ -34,7 +40,7 @@ def at(seconds):
 
 class Threshold(unittest.TestCase):
     def test_rule(self):
-        cases = [(200, 100), (600, 240), (30, None), (10, None), (None, 30)]
+        cases = [(90, 90), (150, 120), (200, 120), (300, 150), (600, 240), (30, None), (10, None), (None, 30)]
         for duration, expected in cases:
             with self.subTest(duration=duration):
                 track = tn.track_of(snap(duration=duration))
@@ -74,9 +80,9 @@ class Fold(unittest.TestCase):
 
     def test_scrobbles_once_after_threshold(self):
         play, _ = tn.step(None, snap(), T0, POLICY, MUSIC)
-        play, effects = tn.tick(play, at(99))
+        play, effects = tn.tick(play, at(119))
         self.assertEqual(effects, [])
-        play, effects = tn.tick(play, at(100))
+        play, effects = tn.tick(play, at(120))
         self.assertEqual(kinds(effects), ["play"])
         record = effects[0][1]
         self.assertEqual(record["$type"], "fm.teal.feed.play")
@@ -94,9 +100,9 @@ class Fold(unittest.TestCase):
         self.assertEqual(effects, [])
         play, effects = tn.step(play, snap(), at(500), POLICY, MUSIC)
         self.assertEqual(kinds(effects), ["status"])
-        play, effects = tn.tick(play, at(539))
+        play, effects = tn.tick(play, at(559))
         self.assertEqual(effects, [])
-        play, effects = tn.tick(play, at(540))
+        play, effects = tn.tick(play, at(560))
         self.assertEqual(kinds(effects), ["play"])
 
     def test_skip_before_threshold_never_scrobbles(self):
@@ -162,6 +168,22 @@ class Classify(unittest.TestCase):
         track = tn.track_of(snap(title="Abel - Hete Take (Official Video) [4K]", artist="AbelVideos", album=""))
         self.assertEqual(tn.search_terms(track, "AbelVideos"), ("Abel", "Hete Take"))
 
+    def test_match_keeps_remixes_apart(self):
+        cases = [
+            ("Soul Food (Nymfo remix)", "Soul Food (Dossa Remix)", False),
+            ("Soul Food (Nymfo Remix)", "Soul Food (Nymfo remix)", True),
+            ("Soul Food", "Soul Food (Dossa Remix)", False),
+            ("Soul Food (Dossa Remix)", "Soul Food", False),
+            ("Soul Food", "Soul Food (feat. Someone)", True),
+            ("Hold Me [VIP]", "Hold Me (VIP)", True),
+            ("Hold Me - Radio Edit", "Hold Me (radio edit)", True),
+            ("Soul Food", "Soul Food", True),
+        ]
+        for found, wanted, matches in cases:
+            with self.subTest(found=found, wanted=wanted):
+                result = tn.best_match([recording(found, ["Ruck P"])], "Ruck P", wanted, None)
+                self.assertEqual(result is not None, matches)
+
     def test_match_rejects_wrong_length_or_artist(self):
         found = [recording("Hete Take", ["Abel"], 400000)]
         self.assertIsNone(tn.best_match(found, "Abel", "Hete Take", 172))
@@ -178,12 +200,95 @@ class Classify(unittest.TestCase):
         self.assertEqual([a["artistName"] for a in record["artists"]], ["Abel", "Sef"])
         self.assertEqual(record["artists"][0]["artistMbId"], "mbid:art-Abel")
 
+    def test_origin_uri_is_carried_only_when_known(self):
+        track = tn.track_of(snap())
+        linked = tn.Track(**{**track.__dict__, "origin_uri": "https://www.youtube.com/watch?v=abc&t=193"})
+        self.assertNotIn("originUri", tn.play_record(tn.Play(track, MUSIC(track, ""), T0, 0.0, T0, False)))
+        self.assertEqual(
+            tn.play_record(tn.Play(linked, MUSIC(linked, ""), T0, 0.0, T0, False))["originUri"],
+            "https://www.youtube.com/watch?v=abc&t=193",
+        )
+
+
+def mix_verdict():
+    return tn.tracklist.Mix("https://www.youtube.com/watch?v=x", 1000, (
+        tn.tracklist.Segment(0, 300, "Abel", "Hete Take", None),
+        tn.tracklist.Segment(300, 1000, "ScrappyVibes", "Keep Driving", None),
+    ))
+
+
+class Mixes(unittest.TestCase):
+    BROWSER = tn.Policy(trusted=frozenset(), classified=frozenset({"org.mozilla.firefox"}))
+
+    def mix_snap(self, **kw):
+        return snap(title="put this on", artist="ScrappyVibes", duration=None, source="org.mozilla.firefox",
+                    album="", **kw)
+
+    def test_a_mix_publishes_nothing_while_it_plays(self):
+        judge = lambda track, raw: mix_verdict()
+        play, effects = tn.step(None, self.mix_snap(), T0, self.BROWSER, judge)
+        self.assertEqual(effects, [])
+        play, effects = tn.tick(play, at(900))
+        self.assertEqual(effects, [])
+
+    def test_leaving_a_mix_hands_over_its_listened_time(self):
+        judge = lambda track, raw: mix_verdict()
+        play, _ = tn.step(None, self.mix_snap(), T0, self.BROWSER, judge)
+        play, _ = tn.step(play, self.mix_snap(playing=False), at(100), self.BROWSER, judge)
+        play, _ = tn.step(play, self.mix_snap(), at(200), self.BROWSER, judge)
+        _, effects = tn.step(play, snap(title="Other", source="org.mozilla.firefox"), at(1100), self.BROWSER, NOT_MUSIC)
+        self.assertEqual(kinds(effects), ["mix"])
+        self.assertEqual(effects[0][1]["listened"], 1000.0)
+        self.assertEqual(effects[0][1]["play"].verdict, mix_verdict())
+
+    def test_a_mix_already_playing_at_startup_is_never_scrobbled(self):
+        judge = lambda track, raw: mix_verdict()
+        play, _ = tn.step(None, self.mix_snap(), T0, self.BROWSER, judge, late=True)
+        _, effects = tn.step(play, snap(title="Other", source="org.mozilla.firefox"), at(1000), self.BROWSER, NOT_MUSIC)
+        self.assertEqual(kinds(effects), ["mix"])
+        self.assertTrue(effects[0][1]["late"])
+        self.assertEqual(tn.mix_effects(effects[0][1], lambda track: tn.Music(None), at(1000)), [])
+
+    def test_only_the_startup_play_counts_as_late(self):
+        judge = lambda track, raw: mix_verdict()
+        play, _ = tn.step(None, snap(title="Song", source="org.mozilla.firefox"), T0, self.BROWSER, NOT_MUSIC, late=True)
+        play, _ = tn.step(play, self.mix_snap(), at(10), self.BROWSER, judge)
+        self.assertFalse(play.late)
+
+    def test_mix_effects_judge_each_heard_segment(self):
+        judge = lambda track, raw: mix_verdict()
+        play, _ = tn.step(None, self.mix_snap(), T0, self.BROWSER, judge)
+        verdicts = {"Hete Take": tn.Music(None), "Keep Driving": tn.Unsure("no match")}
+        effects = tn.mix_effects({"play": play, "listened": 1000.0}, lambda track: verdicts[track.title], at(1000))
+        self.assertEqual(kinds(effects), ["play", "review"])
+        played = effects[0][1]
+        self.assertEqual(played["trackName"], "Hete Take")
+        self.assertEqual(played["playedTime"], tn.iso(T0))
+        self.assertEqual(played["originUri"], "https://www.youtube.com/watch?v=x&t=0")
+        self.assertEqual(effects[1][1]["record"]["playedTime"], tn.iso(at(300)))
+        self.assertEqual(effects[1][1]["record"]["originUri"], "https://www.youtube.com/watch?v=x&t=300")
+        self.assertEqual(effects[1][1]["group"], {"title": "put this on", "url": "https://www.youtube.com/watch?v=x"})
+
+    def test_wants_a_tracklist(self):
+        browser = tn.track_of(self.mix_snap())
+        cases = [
+            (browser, tn.Unsure("no match"), True),
+            (browser, tn.NotMusic("longer than 20 minutes"), True),
+            (browser, tn.Music(None), False),
+            (tn.Track(**{**browser.__dict__, "duration": 300.0}), tn.Unsure("no match"), False),
+            (tn.Track(**{**browser.__dict__, "duration": 3600.0}), tn.NotMusic("longer than 20 minutes"), True),
+            (tn.track_of(snap()), tn.Unsure("no match"), False),
+        ]
+        for track, verdict, expected in cases:
+            with self.subTest(track=track.duration, verdict=verdict):
+                self.assertEqual(tn.wants_tracklist(track, verdict, self.BROWSER), expected)
+
 
 class Gating(unittest.TestCase):
     def test_unsure_plays_go_to_review_and_never_publish_status(self):
         play, effects = tn.step(None, snap(), T0, POLICY, UNSURE)
         self.assertEqual(effects, [])
-        play, effects = tn.tick(play, at(100))
+        play, effects = tn.tick(play, at(120))
         self.assertEqual(kinds(effects), ["review"])
         self.assertEqual(effects[0][1]["reason"], "no match")
 
@@ -215,7 +320,7 @@ class Identity(unittest.TestCase):
         self.assertEqual(play.track.duration, 172)
         play, _ = tn.step(play, snap(duration=None, playing=True), at(10), POLICY, judge)
         self.assertEqual(play.track.duration, 172)
-        play, effects = tn.tick(play, at(86))
+        play, effects = tn.tick(play, at(120))
         self.assertEqual(kinds(effects), ["play"])
         self.assertEqual(effects[0][1]["duration"], 172)
 
@@ -289,6 +394,101 @@ class Enrichment(unittest.TestCase):
         for record in cases:
             with self.subTest(record=record):
                 self.assertIsNone(tn.enriched(record, lambda a, t: found))
+
+
+def full_disk(*_, **__):
+    raise OSError(errno.ENOSPC, "No space left on device")
+
+
+class FullDisk(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        state = Path(self.dir.name)
+        for name in ("STATE", "OUTBOX", "REVIEW", "CACHE", "LOG"):
+            patcher = mock.patch.object(tn, name, state if name == "STATE" else state / name.lower())
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.lines = []
+        logger = mock.patch.object(tn, "log", self.lines.append)
+        logger.start()
+        self.addCleanup(logger.stop)
+        queue = mock.patch.object(tn, "queue_of", lambda: tn.review_queue.Queue(tn.REVIEW, nudge=lambda count: None))
+        queue.start()
+        self.addCleanup(queue.stop)
+        tn.UNSAVED.clear()
+        tn.DELIVERED.clear()
+
+    def test_a_failed_cache_write_is_one_line_and_not_fatal(self):
+        with mock.patch.object(tn, "WRITE", full_disk):
+            self.assertFalse(tn.save(tn.CACHE, {"k": "secret"}, "cache"))
+        self.assertEqual(self.lines, ["cache write failed: ENOSPC"])
+
+    def test_a_play_whose_outbox_write_fails_is_retried(self):
+        play = {"trackName": "Song"}
+        with mock.patch.object(tn, "write_play", lambda record: (False, "offline")), \
+             mock.patch.object(tn, "append_jsonl", full_disk):
+            tn.apply(("play", play), False)
+        self.assertEqual(len(tn.UNSAVED), 1)
+        with mock.patch.object(tn, "write_play", lambda record: (False, "offline")):
+            tn.flush_outbox()
+        self.assertEqual(tn.read_jsonl(tn.OUTBOX), [play])
+        self.assertEqual(tn.UNSAVED, [])
+
+    def test_a_held_play_whose_review_write_fails_is_retried(self):
+        row = {"record": {"trackName": "Song"}, "reason": "no match"}
+        queue = tn.queue_of()
+        disk = [full_disk]
+        flaky = mock.Mock(append=lambda held: disk[0](held) or queue.append(held))
+        with mock.patch.object(tn, "queue_of", lambda: flaky):
+            tn.apply(("review", row), False)
+        self.assertEqual(len(tn.UNSAVED), 1)
+        disk[0] = lambda held: None
+        with mock.patch.object(tn, "write_play", lambda record: (False, "offline")):
+            tn.flush_outbox()
+        self.assertEqual(tn.UNSAVED, [])
+        self.assertEqual(queue.read(), [row])
+
+    def test_a_failed_outbox_rewrite_does_not_republish(self):
+        tn.append_jsonl(tn.OUTBOX, {"trackName": "Song"})
+        published = []
+        send = lambda record: (published.append(record) or True, "")
+        with mock.patch.object(tn, "write_play", send), mock.patch.object(tn, "WRITE", full_disk):
+            tn.flush_outbox()
+            tn.flush_outbox()
+        self.assertEqual(published, [{"trackName": "Song"}])
+        with mock.patch.object(tn, "write_play", send):
+            tn.flush_outbox()
+        self.assertEqual(tn.read_jsonl(tn.OUTBOX), [])
+
+    def test_goat_temp_file_failure_is_a_failed_publish_not_a_crash(self):
+        with mock.patch.object(tn.tempfile, "NamedTemporaryFile", full_disk):
+            self.assertEqual(tn.goat_with(["record", "create"], {}), (False, "record file: ENOSPC"))
+
+
+class RunLoop(unittest.TestCase):
+    def test_an_exception_in_one_step_does_not_end_run(self):
+        with tempfile.TemporaryDirectory() as directory:
+            reader, writer = os.pipe()
+            os.write(writer, b'{"type": "data", "payload": {"title": "a"}}\n{"type": "data", "payload": {"title": "b"}}\n')
+            os.close(writer)
+            stream = mock.Mock(stdout=os.fdopen(reader, "r"), poll=lambda: None)
+            outcomes = [RuntimeError("boom"), (None, [])]
+            calls = []
+
+            def step(*args, **kwargs):
+                calls.append(args[1]["title"])
+                outcome = outcomes.pop(0)
+                return outcome if isinstance(outcome, tuple) else (_ for _ in ()).throw(outcome)
+
+            lines = []
+            previous = signal.getsignal(signal.SIGTERM)
+            self.addCleanup(signal.signal, signal.SIGTERM, previous)
+            with mock.patch.object(tn, "STATE", Path(directory)), mock.patch.object(tn, "log", lines.append), \
+                 mock.patch.object(tn.subprocess, "Popen", lambda *a, **k: stream), mock.patch.object(tn, "step", step):
+                tn.run(True)
+            self.assertEqual(calls, ["a", "b"])
+            self.assertTrue(any("cycle failed" in line and "boom" in line for line in lines))
 
 
 if __name__ == "__main__":

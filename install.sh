@@ -158,6 +158,8 @@ ln -sf "$root/.config/starship.toml" ~/.config/starship.toml
 ln -sf "$root/.config/jj/config.toml" ~/.config/jj/config.toml
 mkdir -p ~/.config/zscaler-schedule
 ln -sf "$root/.config/zscaler-schedule/schedule" ~/.config/zscaler-schedule/schedule
+mkdir -p ~/.config/teal-now
+ln -sf "$root/.config/teal-now/settings.toml" ~/.config/teal-now/settings.toml
 ln -sfn "$root/.config/tmux/bar" ~/.config/tmux/bar
 ln -sf "$root/.config/btop/themes/catppuccin_mocha.theme" ~/.config/btop/themes/catppuccin_mocha.theme
 ln -sf "$root/.config/btop/themes/rose-pine.theme" ~/.config/btop/themes/rose-pine.theme
@@ -203,10 +205,26 @@ mkdir -p ~/.codex
 ln -sfn ~/.config/agents/AGENTS.md ~/.claude/CLAUDE.md
 ln -sfn ~/.config/agents/AGENTS.md ~/.codex/AGENTS.md
 
+# Second Claude account: personal config dir sharing the base instructions and tooling; the
+# account layer is rules/account.md from ~/.config/agents/<account>.md, settings stay per account
+echo "Linking the personal Claude config dir..."
+mkdir -p ~/.claude-personal/rules ~/.claude/rules ~/.claude-personal/hooks
+for shared in CLAUDE.md agents skills commands statusline.sh; do
+  if [ -e ~/.claude/"$shared" ]; then
+    ln -sfn ~/.claude/"$shared" ~/.claude-personal/"$shared"
+  fi
+done
+for layer in "work:$HOME/.claude" "personal:$HOME/.claude-personal"; do
+  if [ -f ~/.config/agents/"${layer%%:*}".md ]; then
+    ln -sfn ~/.config/agents/"${layer%%:*}".md "${layer#*:}"/rules/account.md
+  fi
+done
+
 # peon-ping: config is tracked here; local fixes to the Homebrew peon.sh are re-applied after every upgrade
 echo "Configuring peon-ping..."
 mkdir -p ~/.claude/hooks/peon-ping
 ln -sf "$root/.claude/hooks/peon-ping/config.json" ~/.claude/hooks/peon-ping/config.json
+ln -sfn ~/.claude/hooks/peon-ping ~/.claude-personal/hooks/peon-ping
 peon_sh="$(brew --prefix 2>/dev/null)/opt/peon-ping/libexec/peon.sh"
 if [ -f "$peon_sh" ]; then
     for p in "$root"/patches/peon-ping-*.patch; do
@@ -230,7 +248,7 @@ if PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH" command -v gleam 
     (cd "$root/gleam" && PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH" gleam export erlang-shipment > /dev/null)
 fi
 
-for tool in bar bar-lib bar-sys bar-pr bar-reeds bar-music teal-now researchmon panebar tmux-prefix pane-title agy-pane-title statmon throb train glab-merge codex-wt zscaler-hold codex-watch agents-md transcribe-call call-devices; do
+for tool in bar bar-lib bar-sys bar-pr bar-reeds bar-music teal-now teal-tracklist researchmon panebar tmux-prefix pane-title agy-pane-title statmon throb train glab-merge codex-wt zscaler-hold claude-account codex-watch agents-md transcribe-call call-devices; do
   ln -sf "$root/bin/$tool" ~/.local/bin/"$tool"
 done
 

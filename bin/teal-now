@@ -14,17 +14,27 @@ is public, so a track is only published once it is known to be music:
   anything still unsure             held in a local review queue, never published
 
   teal-now --on | --off | --toggle | run [--dry-run] | (status)
-  teal-now review                      list held plays
+                                       --on installs and loads the launchd agent dev.mokkenstorm.teal-now (restarts
+                                       after a crash, at login); --off unloads it and deletes its plist
+  teal-now review                      the review pane (prefix+V in tmux); a listing when not at a terminal
+  teal-now review list                 list held plays
   teal-now review approve N [--allow]  publish one (and always allow its artist)
   teal-now review reject N [--deny]    drop one (and always deny its artist)
+  teal-now review decide approve|reject [--remember] < rows.json
+                                       what the pane sends: held rows as a JSON array on stdin
   teal-now enrich                      re-match plays published without MusicBrainz ids
+
+Long browser videos with a tracklist become one play per heard track when they end (see teal-tracklist);
+tunables in ~/.config/teal-now/settings.toml, linked from dots (TEAL_NOW_SETTINGS overrides).
 
 Config: ~/.config/teal-now/config.json (TEAL_NOW_CONFIG overrides)
   {"trusted": ["com.spotify.client"], "classified": ["org.mozilla.firefox"],
    "allow": ["abel"], "deny": ["some podcast"], "dry_run": false}
-State, log, cache, outbox and review queue: ~/.local/state/teal-now/ (TEAL_NOW_STATE overrides)
+State, log, cache, outbox and review queue: ~/.local/state/teal-now/ (TEAL_NOW_STATE overrides); the agent appends
+its stdout and stderr to teal-now.log there. The agent plist: ~/Library/LaunchAgents/dev.mokkenstorm.teal-now.plist
 """
 
+import errno
 import json
 import os
 import re
@@ -37,6 +47,8 @@ import time
 import unicodedata
 import urllib.parse
 import urllib.request
+import importlib.machinery
+import importlib.util
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
@@ -54,9 +66,22 @@ MB_MIN_SCORE = 90
 SIMILARITY = 0.85
 DURATION_SLACK = 8.0
 
+def load_sibling(name):
+    """teal-tracklist is a script, not a package; it is loaded from beside this file wherever that is linked from."""
+    path = Path(__file__).resolve().parent / name
+    loader = importlib.machinery.SourceFileLoader(name.replace("-", "_"), str(path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
+tracklist = load_sibling("teal-tracklist")
+review_queue = load_sibling("teal-review")
+launchd = load_sibling("teal-launchd")
+atomic = load_sibling("teal-atomic")
 CONFIG = Path(os.environ.get("TEAL_NOW_CONFIG", Path.home() / ".config/teal-now/config.json"))
 STATE = Path(os.environ.get("TEAL_NOW_STATE", Path.home() / ".local/state/teal-now"))
-PIDFILE = STATE / "teal-now.pid"
+LEGACY_PIDFILE = STATE / "teal-now.pid"
 OUTBOX = STATE / "outbox.jsonl"
 REVIEW = STATE / "review.jsonl"
 CACHE = STATE / "musicbrainz-cache.json"
@@ -68,6 +93,7 @@ ART = STATE / "cover-art.json"
 ENRICH_RETRY_SECONDS = 6 * 3600
 ENRICH_EVERY_SECONDS = 600
 
+VERSION_WORDS = re.compile(r"\b(remix|mix|edit|vip|bootleg|rework|flip|dub|version|refix)\b", re.IGNORECASE)
 NOT_MUSIC_WORDS = re.compile(
     r"\b(podcast|episode|ep\.\s?\d|livestream|live stream|stream|meeting|webinar|trailer|interview|"
     r"reaction|reacts?|tutorial|review|unboxing|vlog|gameplay|walkthrough|lecture|keynote|talk)\b",
@@ -88,6 +114,7 @@ class Track:
     album: str
     duration: float | None
     source: str
+    origin_uri: str | None = None
 
 
 @dataclass(frozen=True)
@@ -142,6 +169,7 @@ class Play:
     listened: float
     playing_since: datetime | None
     scrobbled: bool
+    late: bool = False
 
 
 def iso(moment):
@@ -150,11 +178,28 @@ def iso(moment):
 
 def normalise(text):
     folded = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().casefold()
+    suffix = re.search(r"\s-\s(.+)$", folded)
+    if suffix and VERSION_WORDS.search(suffix.group(1)):
+        folded = folded[: suffix.start()]
     return re.sub(r"[^a-z0-9]+", " ", re.sub(r"[\(\[].*?[\)\]]", " ", folded)).strip()
 
 
 def similar(a, b):
     return SequenceMatcher(None, normalise(a), normalise(b)).ratio() >= SIMILARITY
+
+
+def version_of(title):
+    """The remix or edit credit in a title, which normalise drops with every other bracket; "" for the original."""
+    folded = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode().casefold()
+    parts = re.findall(r"[\(\[]([^\)\]]*)[\)\]]", folded) + re.findall(r"\s-\s(.+)$", folded)
+    credits = [re.sub(r"[^a-z0-9]+", " ", part).strip() for part in parts if VERSION_WORDS.search(part)]
+    return " ".join(credits)
+
+
+def same_version(a, b):
+    """Two remixes of one song differ only inside brackets, so the credits have to agree on their own."""
+    found, wanted = version_of(a), version_of(b)
+    return found == wanted or bool(found and wanted and SequenceMatcher(None, found, wanted).ratio() >= SIMILARITY)
 
 
 def clean_artist(name):
@@ -228,6 +273,7 @@ def best_match(candidates, artist, title, duration, preferred=frozenset(), has_a
         return (
             candidate.get("score", 0) >= MB_MIN_SCORE
             and similar(candidate.get("title", ""), title)
+            and same_version(candidate.get("title", ""), title)
             and any(similar(credit.get("name", ""), artist) for credit in candidate.get("artist-credit", []))
             and (duration is None or not length or abs(length / 1000 - duration) <= DURATION_SLACK)
         )
@@ -286,13 +332,54 @@ def classify(track, raw_artist, policy, lookup):
     return Unsure("no confident MusicBrainz match")
 
 
+def wants_tracklist(track, verdict, policy, min_seconds=MAX_MUSIC_SECONDS):
+    """A browser video that is not one known track, and could be long enough to be a mix."""
+    long_enough = track.duration is None or track.duration > min_seconds
+    return track.source in policy.classified and not isinstance(verdict, Music) and long_enough
+
+
+def segment_track(source, segment, url):
+    return Track(
+        key="\x00".join([source, normalise(segment.title), normalise(segment.artist)]),
+        title=segment.title,
+        artists=(segment.artist,),
+        album="",
+        duration=None,
+        source=source,
+        origin_uri=tracklist.origin_uri(url, segment.start),
+    )
+
+
+def mix_effects(ended, judge_segment, now, settings=tracklist.Settings()):
+    """One play per heard segment, timed from the video's start; each goes through the classifier like any track.
+
+    A segment is matched without a length: a DJ set plays an excerpt, never the recording's full length.
+    """
+    if ended.get("late"):
+        return []
+    play, mix = ended["play"], ended["play"].verdict
+    limit = lambda seconds: threshold(replace(play.track, duration=seconds))
+    effects = []
+    for segment in tracklist.heard(mix.segments, ended["listened"], mix.duration, limit, settings):
+        track = segment_track(play.track.source, segment, mix.url)
+        verdict = judge_segment(track)
+        record = play_record(Play(with_known_length(track, verdict), verdict, play.started + timedelta(seconds=segment.start),
+                                  0.0, None, True))
+        if isinstance(verdict, Music):
+            effects.append(("play", record))
+        if isinstance(verdict, Unsure):
+            group = {"title": play.track.title, "url": mix.url}
+            effects.append(("review", {"record": record, "reason": verdict.reason, "at": iso(now), "group": group}))
+    return effects
+
+
 def threshold(track):
-    """Last.fm's rule, which teal clients follow: half the track or four minutes, never under 30s tracks."""
+    """The fm.teal.feed.play rule: all of a track under two minutes, else half of it up to four; never under 30s tracks."""
     if track.duration is None:
         return UNKNOWN_DURATION_THRESHOLD
     if track.duration <= 30:
         return None
-    return min(track.duration / 2, 240.0)
+    return max(min(track.duration, 120.0), min(track.duration / 2, 240.0))
 
 
 def listened_at(play, now):
@@ -325,6 +412,7 @@ def described(track, verdict):
         "duration": round(track.duration) if track.duration is not None else None,
         "recordingMbId": mbid(match.recording) if match else None,
         "releaseMbId": mbid(match.release) if match else None,
+        "originUri": track.origin_uri,
     }
     return {**view, **{key: value for key, value in extras.items() if value is not None}}
 
@@ -354,8 +442,12 @@ def with_known_length(track, verdict):
     return replace(track, duration=match.length) if track.duration is None and match and match.length else track
 
 
-def step(play, payload, now, policy, judge):
-    """Fold one Now Playing snapshot into the current play; judge(track, raw_artist) runs once per track."""
+def step(play, payload, now, policy, judge, late=False):
+    """Fold one Now Playing snapshot into the current play; judge(track, raw_artist) runs once per track.
+
+    `late` marks the snapshot the daemon starts up into: that play began before anyone was counting, so its
+    listened time says nothing about where in a video it is.
+    """
     track = track_of(payload)
     watched = track is not None and track.source in (policy.trusted | policy.classified)
     playing = watched and is_playing(payload)
@@ -363,13 +455,15 @@ def step(play, payload, now, policy, judge):
     if play is not None and (not watched or track.key != play.track.key):
         if isinstance(play.verdict, Music) and play.playing_since is not None and not playing:
             effects.append(("clear_status",))
+        if isinstance(play.verdict, tracklist.Mix):
+            effects.append(("mix", {"play": play, "listened": listened_at(play, now), "late": play.late}))
         play = None
     if not watched:
         return play, effects
     if play is None:
         verdict = judge(track, payload.get("artist") or "")
         track = with_known_length(track, verdict)
-        play = Play(track, verdict, now, 0.0, now if playing else None, False)
+        play = Play(track, verdict, now, 0.0, now if playing else None, False, late)
         if playing and isinstance(verdict, Music):
             effects.append(("status", status_record(play, now)))
         return play, effects
@@ -406,9 +500,23 @@ def merge(snapshot, event):
 
 
 def log(line):
-    STATE.mkdir(parents=True, exist_ok=True)
-    with LOG.open("a") as handle:
-        handle.write(f"{iso(datetime.now(timezone.utc))} {line}\n")
+    stamped = f"{iso(datetime.now(timezone.utc))} {line}"
+    try:
+        STATE.mkdir(parents=True, exist_ok=True)
+        with LOG.open("a") as handle:
+            handle.write(stamped + "\n")
+    except OSError:
+        print(stamped, file=sys.stderr)
+
+
+WRITE = atomic.write_text
+UNSAVED = []
+DELIVERED = set()
+
+
+def save(path, value, label):
+    """Best-effort JSON state: a failed write is logged and the in-memory copy carries on."""
+    return atomic.attempt(WRITE, path, json.dumps(value), log, label)
 
 
 def read_jsonl(path):
@@ -416,7 +524,7 @@ def read_jsonl(path):
 
 
 def write_jsonl(path, rows):
-    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    WRITE(path, "".join(json.dumps(row) + "\n" for row in rows))
 
 
 def append_jsonl(path, row):
@@ -458,7 +566,7 @@ class MusicBrainz:
                 self.art[release_id] = error.code < 400
             except OSError:
                 return True
-            ART.write_text(json.dumps(self.art))
+            save(ART, self.art, "cover-art")
         return self.art[release_id]
 
     def preferred(self):
@@ -470,7 +578,7 @@ class MusicBrainz:
     def remember(self, match, candidates):
         """Learn the canonical name and id of every credited artist, and pin the album (release group) to this edition."""
         self.artists.update({normalise(a.name): [a.name, a.mbid] for a in match.artists if a.mbid})
-        ARTISTS.write_text(json.dumps(self.artists))
+        save(ARTISTS, self.artists, "artists")
         group = next((r.get("release-group", {}).get("id") for c in candidates for r in c.get("releases") or []
                       if r.get("id") == match.release), None)
         if not group:
@@ -480,7 +588,7 @@ class MusicBrainz:
         except (OSError, ValueError):
             editions = {}
         editions.setdefault(group, match.release)
-        EDITIONS.write_text(json.dumps(editions))
+        save(EDITIONS, editions, "editions")
 
     def artist(self, name):
         known = self.artists.get(normalise(name))
@@ -508,7 +616,7 @@ class MusicBrainz:
             self.failed = True
             return []
         self.cache[key] = candidates
-        CACHE.write_text(json.dumps(self.cache))
+        save(CACHE, self.cache, "cache")
         return candidates
 
 
@@ -519,10 +627,13 @@ def goat(args):
 
 def goat_with(args, record):
     """goat record update only reads a file path, so both writes go through one."""
-    with tempfile.NamedTemporaryFile("w", suffix=".json", dir=STATE, delete=True) as handle:
-        json.dump(record, handle)
-        handle.flush()
-        return goat([*args, handle.name])
+    try:
+        with tempfile.NamedTemporaryFile("w", suffix=".json", dir=STATE, delete=True) as handle:
+            json.dump(record, handle)
+            handle.flush()
+            return goat([*args, handle.name])
+    except OSError as error:
+        return False, f"record file: {errno.errorcode.get(error.errno, 'unknown')}"
 
 
 def write_status(record):
@@ -568,7 +679,7 @@ def enrich_pass(lookup, now):
         if record is not None:
             updated, err = goat_with(["record", "update", "--no-validate", "-r", rkey], record)
             log(f"enriched {rkey} {record['trackName']!r}" if updated else f"enrich {rkey} failed: {err}")
-    ENRICH_TRIED.write_text(json.dumps(tried))
+    save(ENRICH_TRIED, tried, "enrich-tried")
 
 
 _did = None
@@ -583,8 +694,36 @@ def goat_did():
     return _did
 
 
+def keep(add, row):
+    """Append a play or held row to its file; when the disk refuses, hold it in memory for the next flush."""
+    try:
+        add(row)
+    except OSError as error:
+        log(f"keeping a row in memory, write failed: {errno.errorcode.get(error.errno, 'unknown')}")
+        UNSAVED.append((add, row))
+
+
 def flush_outbox():
-    write_jsonl(OUTBOX, [record for record in read_jsonl(OUTBOX) if not write_play(record)[0]])
+    pending = [*UNSAVED]
+    UNSAVED.clear()
+    for add, row in pending:
+        keep(add, row)
+    records = read_jsonl(OUTBOX)
+    left = [record for record in records if json.dumps(record) not in DELIVERED and not deliver(record)]
+    try:
+        write_jsonl(OUTBOX, left)
+    except OSError as error:
+        log(f"outbox write failed: {errno.errorcode.get(error.errno, 'unknown')}")
+        return
+    DELIVERED.clear()
+
+
+def deliver(record):
+    """Published records are remembered until the outbox rewrite lands, so a failed rewrite cannot republish them."""
+    published = write_play(record)[0]
+    if published:
+        DELIVERED.add(json.dumps(record))
+    return published
 
 
 def apply(effect, dry_run):
@@ -593,7 +732,7 @@ def apply(effect, dry_run):
         print(json.dumps({"effect": kind, "record": payload[0] if payload else None}), flush=True)
         return
     if kind == "review":
-        append_jsonl(REVIEW, payload[0])
+        keep(queue_of().append, payload[0])
         return
     ok, err = {
         "status": lambda: write_status(payload[0]),
@@ -603,7 +742,17 @@ def apply(effect, dry_run):
     if not ok:
         log(f"{kind} failed: {err}")
         if kind == "play":
-            append_jsonl(OUTBOX, payload[0])
+            keep(lambda row: append_jsonl(OUTBOX, row), payload[0])
+
+
+def apply_safely(effect, dry_run):
+    """One effect failing must not cost the rest of the cycle; a play that could not be applied is kept for retry."""
+    try:
+        apply(effect, dry_run)
+    except Exception as error:
+        log(f"{effect[0]} effect failed: {type(error).__name__}: {error}")
+        if effect[0] == "play":
+            keep(lambda row: append_jsonl(OUTBOX, row), effect[1])
 
 
 def load_config():
@@ -635,11 +784,24 @@ def run(dry_run_flag):
     config = load_config()
     policy, dry_run = policy_of(config), dry_run_flag or bool(config.get("dry_run", False))
     lookup = MusicBrainz()
+    settings = tracklist.load_settings()
 
     def judge(track, raw_artist):
         verdict = classify(track, raw_artist, policy, lookup)
+        if settings.enabled and wants_tracklist(track, verdict, policy, settings.min_video_seconds):
+            verdict = tracklist.find(track.title, raw_artist, track.duration, settings) or verdict
         log(f"{track.source} {track.title!r} by {raw_artist!r}: {type(verdict).__name__}")
         return verdict
+
+    def expand(effect):
+        if effect[0] != "mix":
+            return [effect]
+        judge_segment = lambda track: classify(track, track.artists[0], policy, lookup)
+        segments = mix_effects(effect[1], judge_segment, datetime.now(timezone.utc), settings)
+        heard = "already playing when teal-now started, not scrobbled" if effect[1].get("late") else (
+            f"{effect[1]['listened']:.0f}s heard, {len(segments)} segment plays")
+        log(f"mix {effect[1]['play'].track.title!r}: {heard}")
+        return segments
 
     stream = subprocess.Popen(["media-control", "stream"], stdout=subprocess.PIPE, text=True, bufsize=1)
     signal.signal(signal.SIGTERM, lambda *_: (stream.terminate(), sys.exit(0)))
@@ -648,75 +810,133 @@ def run(dry_run_flag):
         while stream.poll() is None:
             ready, _, _ = select.select([stream.stdout], [], [], TICK_SECONDS)
             now = datetime.now(timezone.utc)
-            if ready:
-                line = stream.stdout.readline()
-                if not line:
-                    break
-                try:
-                    snapshot = merge(snapshot, json.loads(line))
-                except ValueError:
-                    continue
-                play, effects = step(play, snapshot, now, policy, judge)
-            else:
-                play, effects = tick(play, now)
-                if not dry_run:
-                    flush_outbox()
-                if not dry_run and time.monotonic() - last_enrich > ENRICH_EVERY_SECONDS:
-                    last_enrich = time.monotonic()
-                    enrich_pass(lookup, now)
-            for effect in effects:
-                apply(effect, dry_run)
+            try:
+                if ready:
+                    line = stream.stdout.readline()
+                    if not line:
+                        break
+                    first = not snapshot
+                    try:
+                        snapshot = merge(snapshot, json.loads(line))
+                    except ValueError:
+                        continue
+                    play, effects = step(play, snapshot, now, policy, judge, late=first)
+                else:
+                    play, effects = tick(play, now)
+                    if not dry_run:
+                        flush_outbox()
+                    if not dry_run and time.monotonic() - last_enrich > ENRICH_EVERY_SECONDS:
+                        last_enrich = time.monotonic()
+                        enrich_pass(lookup, now)
+                for effect in [expanded for effect in effects for expanded in expand(effect)]:
+                    apply_safely(effect, dry_run)
+            except Exception as error:
+                log(f"cycle failed, carrying on: {type(error).__name__}: {error}")
     finally:
         if play is not None and play.playing_since is not None and isinstance(play.verdict, Music):
             apply(("clear_status",), dry_run)
+        if play is not None and isinstance(play.verdict, tracklist.Mix):
+            ending = ("mix", {"play": play, "listened": listened_at(play, datetime.now(timezone.utc)), "late": play.late})
+            for effect in expand(ending):
+                apply(effect, dry_run)
         stream.terminate()
 
 
+def queue_of():
+    return review_queue.Queue(REVIEW, write=lambda path, text: WRITE(path, text))
+
+
+def review_list(queue):
+    held = queue.read()
+    for index, row in enumerate(held, 1):
+        record = row["record"]
+        artists = ", ".join(a["artistName"] for a in record.get("artists", []))
+        print(f"{index:>3}  {record['trackName']}  ·  {artists}  ({row['reason']}, {record['playedTime']})")
+    print(f"{len(held)} held" if held else "nothing held")
+
+
+def review_pane():
+    """The Gleam pane, when it is built; a plain listing otherwise or when nobody is at a terminal."""
+    pane = Path(__file__).resolve().parent / "teal-review-pane"
+    if sys.stdout.isatty() and pane.exists():
+        os.execv(str(pane), [str(pane)])
+    review_list(queue_of())
+
+
 def review(argv):
-    held = read_jsonl(REVIEW)
+    queue = queue_of()
     if not argv:
-        for index, row in enumerate(held, 1):
-            record = row["record"]
-            artists = ", ".join(a["artistName"] for a in record.get("artists", []))
-            print(f"{index:>3}  {record['trackName']}  ·  {artists}  ({row['reason']}, {record['playedTime']})")
-        print(f"{len(held)} held" if held else "nothing held")
-        return
+        return review_pane()
+    if argv[0] == "list":
+        return review_list(queue)
+    if argv[0] == "open" and len(argv) == 2:
+        command = review_queue.open_command(review_queue.load_settings().open_command, argv[1])
+        subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        return None
+    if argv[0] == "decide" and len(argv) >= 2 and argv[1] in ("approve", "reject"):
+        rows = tuple(json.load(sys.stdin))
+        decision = review_queue.decide(rows, argv[1] == "approve", "--remember" in argv)
+        return print(review_queue.carry_out(queue, decision, write_play, remember))
     action, index = argv[0], int(argv[1]) - 1
-    row = held[index]
-    first_artist = (row["record"].get("artists") or [{}])[0].get("artistName", "")
-    if action == "approve":
-        ok, err = write_play(row["record"])
-        if not ok:
-            sys.exit(f"teal-now: publish failed: {err}")
-        if "--allow" in argv:
-            remember("allow", first_artist)
-    if action == "reject" and "--deny" in argv:
-        remember("deny", first_artist)
-    write_jsonl(REVIEW, held[:index] + held[index + 1 :])
+    row = queue.read()[index]
+    decision = review_queue.decide((row,), action == "approve", "--allow" in argv or "--deny" in argv)
+    outcome = review_queue.carry_out(queue, decision, write_play, remember)
+    if "failed" in outcome:
+        sys.exit(f"teal-now: publish failed for {row['record']['trackName']}")
     print(f"{action}d: {row['record']['trackName']}")
 
 
+def launchctl(args):
+    done = subprocess.run(["launchctl", *args], capture_output=True, text=True)
+    return done.returncode, done.stdout + done.stderr
+
+
+def job():
+    return launchd.load(launchctl, os.getuid())
+
+
 def running():
+    current = job()
+    return bool(current and current.pid)
+
+
+def is_teal_now(pid):
+    command = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True).stdout
+    return "teal-now" in command
+
+
+def stop_legacy_daemon():
+    """A daemon from the pid-file era would scrobble alongside the agent, so it goes before the agent starts."""
     try:
-        os.kill(int(PIDFILE.read_text()), 0)
-        return True
+        pid = int(LEGACY_PIDFILE.read_text())
     except (OSError, ValueError):
-        return False
+        return LEGACY_PIDFILE.unlink(missing_ok=True)
+    if is_teal_now(pid):
+        os.kill(pid, signal.SIGTERM)
+        deadline = time.monotonic() + 5
+        while is_teal_now(pid) and time.monotonic() < deadline:
+            time.sleep(0.2)
+    LEGACY_PIDFILE.unlink(missing_ok=True)
 
 
 def on():
-    if running():
-        return
     STATE.mkdir(parents=True, exist_ok=True)
-    with LOG.open("a") as out:
-        child = subprocess.Popen([sys.argv[0], "run"], stdout=out, stderr=out, start_new_session=True)
-    PIDFILE.write_text(str(child.pid))
+    stop_legacy_daemon()
+    text = launchd.render(Path(sys.argv[0]).absolute(), Path.home(), LOG)
+    launchd.start(launchctl, os.getuid(), launchd.plist_path(Path.home()), text)
 
 
 def off():
-    if running():
-        os.kill(int(PIDFILE.read_text()), signal.SIGTERM)
-    PIDFILE.unlink(missing_ok=True)
+    launchd.stop(launchctl, os.getuid(), launchd.plist_path(Path.home()))
+
+
+def status_line():
+    current = job()
+    if not current:
+        return "teal-now: off"
+    if not current.pid:
+        return f"teal-now: loaded, not running ({current.state})"
+    return f"teal-now: running (pid {current.pid})"
 
 
 def main(argv):
@@ -724,14 +944,14 @@ def main(argv):
     actions = {
         "--on": on,
         "--off": off,
-        "--toggle": lambda: off() if running() else on(),
+        "--toggle": lambda: off() if job() else on(),
         "run": lambda: run("--dry-run" in argv),
         "review": lambda: review(argv[1:]),
         "enrich": lambda: enrich_pass(MusicBrainz(), datetime.now(timezone.utc)),
     }
     if command in actions:
         return actions[command]()
-    print(f"teal-now: running (pid {PIDFILE.read_text()})" if running() else "teal-now: off")
+    print(status_line())
 
 
 if __name__ == "__main__":

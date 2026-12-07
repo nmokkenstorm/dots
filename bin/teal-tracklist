@@ -1,0 +1,413 @@
+#!/usr/bin/env python3
+"""teal-tracklist: find the timestamped tracklist of a long YouTube video and split it into playable segments.
+
+  teal-tracklist <title> <channel> [duration] [position]   search YouTube for the video Now Playing shows
+  teal-tracklist --url <url> [position]                     use a known video
+
+Sources, longest list wins and ties go to the uploader: the description, yt-dlp's chapters, the top comments.
+Each entry runs until the next one starts. "ID - ID" entries and segments under 90 seconds stay in the list, so their
+time is never misattributed, but are marked as skipped: a DJ set would otherwise scrobble a track a minute.
+Fetched videos are cached in ~/.local/state/teal-now/tracklists.json (TEAL_NOW_STATE overrides).
+Tunables live in the [tracklist] table of ~/.config/teal-now/settings.toml (TEAL_NOW_SETTINGS overrides).
+"""
+
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import tomllib
+import unicodedata
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from dataclasses import dataclass
+from pathlib import Path
+
+STATE = Path(os.environ.get("TEAL_NOW_STATE", Path.home() / ".local/state/teal-now"))
+CACHE = STATE / "tracklists.json"
+SETTINGS = Path(os.environ.get("TEAL_NOW_SETTINGS", Path.home() / ".config/teal-now/settings.toml"))
+MIN_ENTRIES = 3
+DURATION_SLACK = 5.0
+
+TIMESTAMP = r"(?:(?P<h>\d{1,2}):)?(?P<m>\d{1,2}):(?P<s>\d{2})(?!\d)"
+NUMBERING = r"(?:\d{1,3}[.)]\s*)?"
+LEADING = re.compile(rf"^\s*{NUMBERING}[\[(]?{TIMESTAMP}[\])]?\s*(?:[-\u2013\u2014|:]\s+)?(?P<rest>\S.*)$")
+TRAILING = re.compile(rf"^\s*{NUMBERING}(?P<rest>\S.*?)\s*[\[(]{TIMESTAMP}[\])]\s*$")
+ARTIST_SEPARATOR = re.compile("\\s+[-\u2013\u2014]\\s+")
+UNKNOWN = {"id", "?", "unknown"}
+
+
+@dataclass(frozen=True)
+class Settings:
+    enabled: bool = True
+    min_video_seconds: float = 20 * 60
+    min_heard_fraction: float = 0.2
+    seek_slack_seconds: float = 30
+    min_segment_seconds: float = 90
+    comments: int = 20
+    search_results: int = 3
+    parser: str = "regex"
+    llm_url: str = "http://localhost:11434/v1"
+    llm_model: str = "qwen3-vl:8b-instruct"
+    llm_timeout_seconds: float = 90
+
+
+SETTING_KEYS = {
+    "enabled": ("enabled", bool, 1),
+    "min_video_minutes": ("min_video_seconds", (int, float), 60),
+    "min_heard_fraction": ("min_heard_fraction", (int, float), 1),
+    "seek_slack_seconds": ("seek_slack_seconds", (int, float), 1),
+    "min_segment_seconds": ("min_segment_seconds", (int, float), 1),
+    "comments": ("comments", int, 1),
+    "search_results": ("search_results", int, 1),
+    "parser": ("parser", str, None),
+    "llm_url": ("llm_url", str, None),
+    "llm_model": ("llm_model", str, None),
+    "llm_timeout_seconds": ("llm_timeout_seconds", (int, float), 1),
+}
+PARSERS = {"regex", "llm"}
+
+
+def parse_settings(table):
+    """The [tracklist] table, typed once; an unknown key or a wrong type is an error, not a silent default."""
+    unknown = set(table) - set(SETTING_KEYS)
+    if unknown:
+        raise ValueError(f"unknown [tracklist] settings: {', '.join(sorted(unknown))}")
+    wrong = [key for key, value in table.items()
+             if not isinstance(value, SETTING_KEYS[key][1]) or (SETTING_KEYS[key][1] is not bool and isinstance(value, bool))]
+    if wrong:
+        raise ValueError(f"wrongly typed [tracklist] settings: {', '.join(sorted(wrong))}")
+    if table.get("parser", "regex") not in PARSERS:
+        raise ValueError(f"[tracklist] parser must be one of: {', '.join(sorted(PARSERS))}")
+    scaled = lambda key, value: value * SETTING_KEYS[key][2] if SETTING_KEYS[key][2] not in (None, 1) else value
+    return Settings(**{SETTING_KEYS[key][0]: scaled(key, value) for key, value in table.items()})
+
+
+def load_settings(path=None):
+    try:
+        with (path or SETTINGS).open("rb") as handle:
+            return parse_settings(tomllib.load(handle).get("tracklist", {}))
+    except FileNotFoundError:
+        return Settings()
+
+
+@dataclass(frozen=True)
+class Mix:
+    """A long video whose tracklist stands in for the one track Now Playing reports."""
+
+    url: str
+    duration: float
+    segments: tuple
+
+
+@dataclass(frozen=True)
+class Entry:
+    start: int
+    artist: str | None
+    title: str
+
+
+@dataclass(frozen=True)
+class Segment:
+    start: int
+    end: float | None
+    artist: str
+    title: str
+    skip: str | None
+
+
+def seconds(match):
+    return int(match["h"] or 0) * 3600 + int(match["m"]) * 60 + int(match["s"])
+
+
+def without_symbols(text):
+    """Emoji and dingbats decorate fan tracklists ("Lights Go Down 😏") and would poison a MusicBrainz search."""
+    kept = "".join(char for char in text if unicodedata.category(char) not in {"So", "Sk", "Cs", "Mn"} or char.isalnum())
+    return re.sub(r"\s{2,}", " ", kept).strip()
+
+
+def split_artist(text):
+    parts = ARTIST_SEPARATOR.split(without_symbols(text), maxsplit=1)
+    return (parts[0].strip(), parts[1].strip()) if len(parts) == 2 else (None, parts[0].strip())
+
+
+def parse_line(line):
+    match = LEADING.match(line) or TRAILING.match(line)
+    if not match:
+        return None
+    artist, title = split_artist(match["rest"])
+    return Entry(seconds(match), artist, title) if title else None
+
+
+def parse_tracklist(text):
+    entries = tuple(entry for entry in map(parse_line, (text or "").splitlines()) if entry)
+    increasing = all(a.start < b.start for a, b in zip(entries, entries[1:]))
+    return entries if len(entries) >= MIN_ENTRIES and increasing else ()
+
+
+def timestamp_lines(text):
+    return sum(1 for line in (text or "").splitlines() if parse_line(line))
+
+
+def clock_seconds(text):
+    match = re.fullmatch(TIMESTAMP, (text or "").strip())
+    return seconds(match) if match else None
+
+
+def grounded(value, haystack):
+    return normalise_text(value) in haystack
+
+
+def normalise_text(text):
+    return without_symbols(text or "").casefold()
+
+
+def artist_of(track):
+    """Small models fill a title-only line's artist with the title again; that is no artist at all."""
+    artist = track.get("artist") or None
+    return None if artist and normalise_text(artist) == normalise_text(track["title"]) else artist
+
+
+def entries_from_answer(raw, text):
+    """A model's tracklist, kept only if every timestamp, title and artist is in the source text; else None.
+
+    "ID" asserts nothing, so it needs no backing. The same order and length rules as the regex parser apply.
+    """
+    try:
+        tracks = json.loads(raw)["tracks"]
+        haystack = normalise_text(text)
+        entries = tuple(
+            Entry(clock_seconds(track["start"]), artist_of(track), without_symbols(track["title"]))
+            for track in tracks
+            if track["start"] in text
+            and clock_seconds(track["start"]) is not None
+            and (not is_known(None, track["title"]) or grounded(track["title"], haystack))
+            and (not track.get("artist") or grounded(track["artist"], haystack))
+        )
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+    increasing = all(a.start < b.start for a, b in zip(entries, entries[1:]))
+    return entries if len(entries) == len(tracks) and len(entries) >= MIN_ENTRIES and increasing else None
+
+
+def grounded_parser(complete, cache):
+    """parse_tracklist's contract, with `complete` (text to model reply) reading what the regex cannot.
+
+    The model is slow and no more accurate on tidy lists, so it only sees a text that clearly holds a tracklist the
+    regex failed to read; any failure of its own leaves the regex's empty answer standing.
+    """
+
+    def parse(text):
+        regex = parse_tracklist(text)
+        if regex or timestamp_lines(text) < MIN_ENTRIES:
+            return regex
+        key = hashlib.sha256(text.encode()).hexdigest()
+        if key not in cache:
+            try:
+                cache[key] = complete(text)
+            except (OSError, ValueError, KeyError, TypeError):
+                return regex
+        found = entries_from_answer(cache[key], text)
+        return found if found is not None else regex
+
+    return parse
+
+
+def parser_for(settings):
+    if settings.parser != "llm":
+        return parse_tracklist
+    model = load_sibling("teal-tracklist-llm")
+    return grounded_parser(model.completer(settings.llm_url, settings.llm_model, settings.llm_timeout_seconds),
+                           model.Cache(save=save))
+
+
+def load_sibling(name):
+    path = Path(__file__).resolve().parent / name
+    loader = importlib.machinery.SourceFileLoader(name.replace("-", "_"), str(path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
+atomic = load_sibling("teal-atomic")
+
+
+def save(path, text):
+    atomic.attempt(atomic.write_text, path, text, lambda line: print(line, file=sys.stderr), "tracklist cache")
+
+
+def chapter_entries(chapters):
+    entries = tuple(Entry(int(chapter["start_time"]), *split_artist(chapter.get("title") or "")) for chapter in chapters or ())
+    return entries if len(entries) >= MIN_ENTRIES else ()
+
+
+def best_tracklist(video, parse=parse_tracklist):
+    candidates = [
+        ("description", parse(video.get("description") or "")),
+        ("chapters", chapter_entries(video.get("chapters"))),
+        *(("comment", parse(comment.get("text") or "")) for comment in video.get("comments") or ()),
+    ]
+    found = [candidate for candidate in candidates if candidate[1]]
+    return max(found, key=lambda candidate: len(candidate[1])) if found else None
+
+
+def is_known(artist, title):
+    return title.split(" (")[0].strip().lower() not in UNKNOWN and (artist or "").strip().lower() not in UNKNOWN
+
+
+def skip_reason(entry, end, min_segment):
+    if not is_known(entry.artist, entry.title):
+        return "unknown track"
+    return f"under {min_segment:g} seconds" if end is not None and end - entry.start < min_segment else None
+
+
+def segments(entries, video_duration, channel, min_segment=Settings.min_segment_seconds):
+    ends = [entry.start for entry in entries[1:]] + [video_duration]
+    return tuple(
+        Segment(entry.start, end, entry.artist or channel, entry.title, skip_reason(entry, end, min_segment))
+        for entry, end in zip(entries, ends)
+    )
+
+
+def origin_uri(url, start):
+    """The fm.teal.feed.play originUri for a segment: the video, cued to where the track starts."""
+    parts = urlsplit(url)
+    query = [(key, value) for key, value in parse_qsl(parts.query) if key != "t"] + [("t", str(int(start)))]
+    return urlunsplit(parts._replace(query=urlencode(query)))
+
+
+def heard(all_segments, listened, video_duration, threshold, settings=Settings()):
+    """Segments that count, reading listened time as one run from 0:00.
+
+    Firefox reports no position, so this is the only reading available: more than the video plus some slack means a
+    seek back, and too little of it says nothing about where playback was. Skipping forward cannot be seen.
+    """
+    if listened > video_duration + settings.seek_slack_seconds or listened < video_duration * settings.min_heard_fraction:
+        return []
+    return [
+        segment for segment in all_segments
+        if segment.skip is None
+        and (limit := threshold((segment.end or video_duration) - segment.start)) is not None
+        and min(segment.end or video_duration, listened) - segment.start >= limit
+    ]
+
+
+def mix_of(video, min_duration=0, min_segment=Settings.min_segment_seconds, parse=parse_tracklist):
+    if not video or (video.get("duration") or 0) < min_duration:
+        return None
+    best = best_tracklist(video, parse)
+    if not best:
+        return None
+    duration = video["duration"]
+    return Mix(video.get("webpage_url"), duration, segments(best[1], duration, video.get("channel") or "", min_segment))
+
+
+def find(title, channel, duration, settings=Settings()):
+    video = video_for(title, channel, duration, settings)
+    return mix_of(video, settings.min_video_seconds, settings.min_segment_seconds, parser_for(settings))
+
+
+def segment_at(all_segments, position):
+    return next((s for s in all_segments if s.start <= position and (s.end is None or position < s.end)), None)
+
+
+def clean_channel(name):
+    return re.sub(r"\s+-\s+Topic$", "", (name or "").strip()).casefold()
+
+
+def matches_video(video, title, channel, duration):
+    """Collab uploads list their channel as "Liquicity and 2 more", so the channel only has to appear in it."""
+    same_title = (video.get("title") or "").strip().casefold() == title.strip().casefold()
+    same_channel = clean_channel(channel) in clean_channel(video.get("channel") or video.get("uploader"))
+    fits = duration is None or abs((video.get("duration") or 0) - duration) <= DURATION_SLACK
+    return same_title and same_channel and fits
+
+
+def yt_dlp(*args):
+    result = subprocess.run(["yt-dlp", "--quiet", "--no-warnings", *args], capture_output=True, text=True, timeout=180)
+    return json.loads(result.stdout) if result.returncode == 0 and result.stdout.strip() else None
+
+
+def search(title, channel, duration, results):
+    found = yt_dlp("--flat-playlist", "-J", f"ytsearch{results}:{title} {channel}") or {}
+    return next((entry["url"] for entry in found.get("entries") or () if matches_video(entry, title, channel, duration)), None)
+
+
+def fetch(url, comments=Settings.comments):
+    video = yt_dlp("--skip-download", "--write-comments", "--extractor-args",
+                   f"youtube:max_comments={comments},all,0,0;comment_sort=top", "-J", url)
+    if not video:
+        return None
+    keep = ("id", "title", "channel", "uploader", "duration", "description", "chapters", "webpage_url")
+    return {**{key: video.get(key) for key in keep}, "comments": [{"text": c.get("text")} for c in video.get("comments") or ()]}
+
+
+def load_cache():
+    try:
+        return json.loads(CACHE.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def cached(key, produce):
+    """Misses are cached too: every non-music browser video gets searched, and once is enough."""
+    cache = load_cache()
+    if key in cache:
+        return cache[key]
+    value = produce()
+    STATE.mkdir(parents=True, exist_ok=True)
+    save(CACHE, json.dumps({**cache, key: value}))
+    return value
+
+
+def video_for(title, channel, duration, settings=Settings()):
+    def produce():
+        url = search(title, channel, duration, settings.search_results)
+        return fetch(url, settings.comments) if url else None
+
+    return cached(f"search\x00{title}\x00{clean_channel(channel)}", produce)
+
+
+def clock(value):
+    if value is None:
+        return "  end  "
+    whole = int(value)
+    return f"{whole // 3600}:{whole % 3600 // 60:02d}:{whole % 60:02d}"
+
+
+def report(video, position):
+    if not video:
+        return "no matching video found"
+    settings = load_settings()
+    best = best_tracklist(video, parser_for(settings))
+    header = f"{video.get('title')} | {video.get('channel')} | {clock(video.get('duration'))} | {video.get('webpage_url')}"
+    if not best:
+        return f"{header}\nno tracklist in the description, chapters or top comments"
+    source, entries = best
+    all_segments = segments(entries, video.get("duration"), video.get("channel") or "", settings.min_segment_seconds)
+    current = segment_at(all_segments, position) if position is not None else None
+    lines = [
+        f"{'>' if s == current else ' '} {clock(s.start)}-{clock(s.end)}  {s.artist} - {s.title}{f'  [skip: {s.skip}]' if s.skip else ''}"
+        for s in all_segments
+    ]
+    return "\n".join([header, f"source: {source} ({settings.parser}), {len(all_segments)} segments", *lines])
+
+
+def number(value):
+    return float(value) if value is not None else None
+
+
+def main(argv):
+    if len(argv) >= 2 and argv[0] == "--url":
+        return report(cached(f"url\x00{argv[1]}", lambda: fetch(argv[1])), number(argv[2] if len(argv) > 2 else None))
+    if len(argv) < 2:
+        return __doc__.strip()
+    title, channel, *rest = argv
+    duration, position = (number(rest[0]) if rest else None), (number(rest[1]) if len(rest) > 1 else None)
+    return report(video_for(title, channel, duration, load_settings()), position)
+
+
+if __name__ == "__main__":
+    print(main(sys.argv[1:]))

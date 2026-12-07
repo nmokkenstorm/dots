@@ -104,6 +104,7 @@ case "${1:-}" in
   --on)
     running && exit 0
     (
+      trap '' HUP
       trap 'tmux set -g @throb_line "" 2>/dev/null; rm -f "$PIDFILE"' EXIT
       step=0
       while tmux has-session 2>/dev/null; do
@@ -121,7 +122,7 @@ case "${1:-}" in
         step=$(( (step + 1) % 840 ))
         sleep 0.2
       done
-    ) >/dev/null 2>&1 &
+    ) </dev/null >/dev/null 2>&1 &
     echo $! >"$PIDFILE"
     exit 0 ;;
 

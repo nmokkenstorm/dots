@@ -1,0 +1,79 @@
+# teal-tracklist-llm: the IO half of reading a tracklist with a local model; loaded by teal-tracklist, not run.
+#
+# Speaks the OpenAI-compatible chat API that Ollama, llama-server and LM Studio all serve, with a JSON schema
+# so the reply is data. teal-tracklist decides whether to believe it.
+
+import json
+import os
+import urllib.request
+from pathlib import Path
+
+STATE = Path(os.environ.get("TEAL_NOW_STATE", Path.home() / ".local/state/teal-now"))
+CACHE = STATE / "tracklist-llm.json"
+
+INSTRUCTIONS = """You extract the tracklist from a YouTube description or comment.
+Return every timestamped track in order. Copy "start" exactly as written in the text.
+Copy artist and title verbatim from the text; leave out emoji and commentary ("banger", "🔥").
+When a line gives only a title, artist is null. An unidentified track is title "ID".
+Ignore timestamps that are remarks rather than tracks ("50:04 that drop!")."""
+
+SCHEMA = {
+    "type": "object",
+    "properties": {
+        "tracks": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "start": {"type": "string"},
+                    "artist": {"type": ["string", "null"]},
+                    "title": {"type": "string"},
+                },
+                "required": ["start", "artist", "title"],
+            },
+        }
+    },
+    "required": ["tracks"],
+}
+
+
+def request_body(model, text):
+    return {
+        "model": model,
+        "temperature": 0,
+        "messages": [{"role": "system", "content": INSTRUCTIONS}, {"role": "user", "content": text}],
+        "response_format": {"type": "json_schema", "json_schema": {"name": "tracklist", "schema": SCHEMA}},
+    }
+
+
+def reply_text(reply):
+    return reply["choices"][0]["message"]["content"]
+
+
+def completer(url, model, timeout):
+    def complete(text):
+        request = urllib.request.Request(
+            url.rstrip("/") + "/chat/completions",
+            data=json.dumps(request_body(model, text)).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return reply_text(json.load(response))
+
+    return complete
+
+
+class Cache(dict):
+    """Model replies by text hash, kept on disk: the same comment is never read twice."""
+
+    def __init__(self, save=lambda path, text: path.write_text(text)):
+        self.save = save
+        try:
+            super().__init__(json.loads(CACHE.read_text()))
+        except (OSError, ValueError):
+            super().__init__()
+
+    def __setitem__(self, key, value):
+        super().__setitem__(key, value)
+        STATE.mkdir(parents=True, exist_ok=True)
+        self.save(CACHE, json.dumps(self))
