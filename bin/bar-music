@@ -9,8 +9,8 @@ summarise() {
   jq -r '
     def cut($n): if length > $n then .[:$n - 1] + "…" else . end;
     def safe: gsub("#"; "##");
-    select(type == "object" and (.title // "") != "")
-    | (if .playing then "#[fg=#908caa]PLAY #[fg=#e0def4]" else "#[fg=#908caa]PAUSE " end)
+    select(type == "object" and .playing == true and (.title // "") != "")
+    | "#[fg=#908caa]PLAY #[fg=#e0def4]"
       + (.title | cut(80) | safe)
       + (if (.artist // "") != "" then "#[fg=#908caa] · " + (.artist | cut(32) | safe) else "" end)
       + "#[fg=#e0def4]"'

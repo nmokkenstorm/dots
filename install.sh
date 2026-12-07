@@ -35,6 +35,25 @@ install_starship_release() {
   rm -rf "$dir"
 }
 
+install_gleam_release() {
+  local arch target tag url dir
+  arch="$(uname -m)"
+  case "$arch" in
+    aarch64|arm64) target=aarch64-unknown-linux-musl ;;
+    x86_64) target=x86_64-unknown-linux-musl ;;
+    *) echo "No gleam release for $arch"; return 1 ;;
+  esac
+  tag="$(curl -fsSL https://api.github.com/repos/gleam-lang/gleam/releases/latest | jq -r .tag_name)"
+  url="https://github.com/gleam-lang/gleam/releases/download/$tag/gleam-$tag-$target.tar.gz"
+  dir="$(mktemp -d)"
+  curl -fsSL -o "$dir/gleam.tar.gz" "$url"
+  curl -fsSL -o "$dir/gleam.tar.gz.sha256" "$url.sha256"
+  echo "$(awk '{print $1}' "$dir/gleam.tar.gz.sha256")  $dir/gleam.tar.gz" | sha256sum -c -
+  tar -xzf "$dir/gleam.tar.gz" -C "$dir"
+  install -m 755 "$dir/gleam" "$HOME/.local/bin/gleam"
+  rm -rf "$dir"
+}
+
 mkdir -p ~/.local/bin
 
 if [ "$os" = mac ]; then
@@ -47,17 +66,32 @@ if [ "$os" = mac ]; then
   fi
 
   echo "Installing required tools..."
-  brew install starship btop tmux alacritty bat jq macmon python glab || true
+  brew install starship btop tmux alacritty bat jq macmon python glab gleam || true
 
   echo "Installing Fira Code Nerd Font..."
   brew install --cask font-fira-code-nerd-font || true
 elif [ "$os" = linux ] && command -v dnf &> /dev/null; then
   echo "Installing required tools..."
-  sudo dnf install -y zsh tmux git bat jq btop python3 neovim glab gh fastfetch zsh-syntax-highlighting unzip
+  sudo dnf install -y zsh tmux git bat jq btop python3 neovim glab gh fastfetch zsh-syntax-highlighting unzip ncurses-devel openssl-devel gcc make
 
   if ! command -v starship &> /dev/null; then
     echo "Installing starship from its GitHub release..."
     install_starship_release
+  fi
+
+  if ! command -v mise &> /dev/null; then
+    echo "Installing mise..."
+    curl -fsSL https://mise.run | sh
+  fi
+
+  if ! PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH" erl -eval 'halt(case list_to_integer(erlang:system_info(otp_release)) >= 27 of true -> 0; false -> 1 end).' -noshell 2>/dev/null; then
+    echo "Installing Erlang 28 via mise..."
+    KERL_CONFIGURE_OPTIONS="--without-javac --without-wx --without-odbc" "$HOME/.local/bin/mise" use -g erlang@28
+  fi
+
+  if ! command -v gleam &> /dev/null; then
+    echo "Installing gleam from its GitHub release..."
+    install_gleam_release
   fi
 
   if [ "$desktop" = true ]; then
@@ -108,7 +142,7 @@ else
 fi
 
 echo "Creating config directories..."
-mkdir -p ~/.config ~/.config/btop/themes ~/.config/jj ~/.config/tmux ~/.claude
+mkdir -p ~/.config ~/.config/btop/themes ~/.config/jj ~/.config/tmux ~/.claude ~/.gemini/config
 
 echo "Creating symlinks..."
 ln -sf "$root/.vimrc" ~/.vimrc
@@ -129,9 +163,17 @@ ln -sf "$root/.config/teal-now/settings.toml" ~/.config/teal-now/settings.toml
 ln -sfn "$root/.config/tmux/bar" ~/.config/tmux/bar
 ln -sf "$root/.config/btop/themes/catppuccin_mocha.theme" ~/.config/btop/themes/catppuccin_mocha.theme
 ln -sf "$root/.config/btop/themes/rose-pine.theme" ~/.config/btop/themes/rose-pine.theme
+if [ ! -f ~/.config/btop/btop.conf ]; then
+  printf 'color_theme = "%s/.config/btop/themes/rose-pine.theme"\ntheme_background = false\n' "$HOME" > ~/.config/btop/btop.conf
+elif grep -q '^color_theme' ~/.config/btop/btop.conf; then
+  sed -i.bak "s|^color_theme.*|color_theme = \"$HOME/.config/btop/themes/rose-pine.theme\"|" ~/.config/btop/btop.conf && rm -f ~/.config/btop/btop.conf.bak
+else
+  printf '\ncolor_theme = "%s/.config/btop/themes/rose-pine.theme"\n' "$HOME" >> ~/.config/btop/btop.conf
+fi
 ln -sf "$root/.gitconfig-riotbyte" ~/.gitconfig-riotbyte
 ln -sf "$root/.gitconfig-personal" ~/.gitconfig-personal
 ln -sf "$root/.claude/statusline.sh" ~/.claude/statusline.sh
+ln -sf "$root/.gemini/config/hooks.json" ~/.gemini/config/hooks.json
 
 if [ "$desktop" = true ]; then
   mkdir -p ~/.config/alacritty/themes ~/.config/1Password/ssh
@@ -202,15 +244,11 @@ if command -v swiftc &> /dev/null; then
 fi
 
 # Gleam tools (researchmon, panebar) run from an erlang-shipment built in place
-if command -v gleam &> /dev/null; then
-    (cd "$root/gleam" && gleam export erlang-shipment > /dev/null)
+if PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH" command -v gleam &> /dev/null; then
+    (cd "$root/gleam" && PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH" gleam export erlang-shipment > /dev/null)
 fi
 
-<<<<<<< HEAD
-for tool in bar bar-lib bar-sys bar-pr bar-reeds bar-music teal-now teal-tracklist researchmon statmon throb train glab-merge codex-wt zscaler-hold claude-account codex-watch agents-md transcribe-call call-devices; do
-=======
-for tool in bar bar-lib bar-sys bar-pr bar-reeds bar-music teal-now researchmon panebar tmux-prefix statmon throb train glab-merge codex-wt zscaler-hold codex-watch agents-md transcribe-call call-devices; do
->>>>>>> 019648a (feat: add gleam panebar daemon and ssh-aware tmux prefix)
+for tool in bar bar-lib bar-sys bar-pr bar-reeds bar-music teal-now teal-tracklist researchmon panebar tmux-prefix pane-title agy-pane-title statmon throb train glab-merge codex-wt zscaler-hold claude-account codex-watch agents-md transcribe-call call-devices; do
   ln -sf "$root/bin/$tool" ~/.local/bin/"$tool"
 done
 

@@ -8,6 +8,12 @@ import panebar/config
 pub type PaneSnapshot {
   PaneSnapshot(
     id: String,
+    window_id: String,
+    window_name: String,
+    auto_rename: Bool,
+    pb_auto_name: String,
+    pane_title: String,
+    host: String,
     path: String,
     command: String,
     color: String,
@@ -16,11 +22,36 @@ pub type PaneSnapshot {
     git: String,
     dir: String,
     cmd: String,
+    pr: String,
   )
 }
 
 pub type PathData {
-  PathData(color: String, text: String, prefix: String, git: String, dir: String)
+  PathData(
+    color: String,
+    text: String,
+    prefix: String,
+    git: String,
+    dir: String,
+    project_label: String,
+    pr: String,
+  )
+}
+
+/// Extract a normalized workspace space name (e.g. `dpg`, `mokkenstorm_dev`, `riotbyte`,
+/// `personal`) from `<home>/Developer/<space>/...`, or "" if outside Developer.
+pub fn space_from_path(path: String, home: String) -> String {
+  let dev_prefix = home <> "/Developer/"
+  case home != "" && string.starts_with(path, dev_prefix) {
+    False -> ""
+    True -> {
+      let rest = string.drop_start(path, string.length(dev_prefix))
+      case string.split(rest, "/") {
+        [space, ..] if space != "" -> string.replace(space, each: "-", with: "_")
+        _ -> ""
+      }
+    }
+  }
 }
 
 /// Parse tab-separated `tmux list-panes -a -F ...` output.
@@ -32,9 +63,34 @@ pub fn parse_snapshots(output: String) -> List(PaneSnapshot) {
 
 fn parse_snapshot_line(line: String) -> Result(PaneSnapshot, Nil) {
   case string.split(line, "\t") {
-    [id, path, command, color, text, prefix, git, dir, cmd] if id != "" ->
+    [
+      id,
+      window_id,
+      window_name,
+      auto_rename,
+      pb_auto_name,
+      pane_title,
+      host,
+      path,
+      command,
+      color,
+      text,
+      prefix,
+      git,
+      dir,
+      cmd,
+      pr,
+    ]
+      if id != ""
+    ->
       Ok(PaneSnapshot(
         id: id,
+        window_id: window_id,
+        window_name: window_name,
+        auto_rename: auto_rename == "1",
+        pb_auto_name: pb_auto_name,
+        pane_title: pane_title,
+        host: host,
         path: path,
         command: command,
         color: color,
@@ -43,6 +99,7 @@ fn parse_snapshot_line(line: String) -> Result(PaneSnapshot, Nil) {
         git: git,
         dir: dir,
         cmd: cmd,
+        pr: pr,
       ))
     _ -> Error(Nil)
   }
@@ -114,6 +171,7 @@ pub fn diff_tmux_args(
             maybe_set(pane.id, "@pb_git", pane.git, data.git),
             maybe_set(pane.id, "@pb_dir", pane.dir, data.dir),
             maybe_set(pane.id, "@pb_cmd", pane.cmd, cmd),
+            maybe_set(pane.id, "@pb_pr", pane.pr, data.pr),
           ]
           |> list.filter(fn(args) { args != [] })
         }

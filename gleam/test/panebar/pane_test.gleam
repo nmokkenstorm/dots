@@ -22,16 +22,37 @@ pub fn shorten_path_test() {
     == "~/Developer/p/d/.worktrees/panebar"
 }
 
+pub fn space_from_path_test() {
+  assert pane.space_from_path("/Users/niels/Developer/dpg/ai-gateway", "/Users/niels")
+    == "dpg"
+  assert pane.space_from_path(
+      "/Users/niels/Developer/mokkenstorm-dev/reeds",
+      "/Users/niels",
+    )
+    == "mokkenstorm_dev"
+  assert pane.space_from_path("/Users/niels/Developer/riotbyte/wupdup", "/Users/niels")
+    == "riotbyte"
+  assert pane.space_from_path("/Users/niels/Developer/personal/dots", "/Users/niels")
+    == "personal"
+  assert pane.space_from_path("/Users/niels", "/Users/niels") == ""
+}
+
 pub fn parse_snapshots_and_diff_test() {
   let raw =
-    "%1\t/repo\t2.1.45\t#c4a7e7\t#191724\t\t\t~/repo\tclaude\n"
-    <> "%2\t/repo\tnvim\t\t\t\t\t\t\n"
+    "%1\t@1\tclaude\t1\t\tmacbook\tmacbook\t/repo\t2.1.45\t#c4a7e7\t#191724\t\t\t~/repo\tclaude\t\n"
+    <> "%2\t@1\tclaude\t1\t\tmacbook\tmacbook\t/repo\tnvim\t\t\t\t\t\t\t\n"
 
   let snapshots = pane.parse_snapshots(raw)
   assert snapshots
     == [
       PaneSnapshot(
         id: "%1",
+        window_id: "@1",
+        window_name: "claude",
+        auto_rename: True,
+        pb_auto_name: "",
+        pane_title: "macbook",
+        host: "macbook",
         path: "/repo",
         command: "2.1.45",
         color: "#c4a7e7",
@@ -40,9 +61,16 @@ pub fn parse_snapshots_and_diff_test() {
         git: "",
         dir: "~/repo",
         cmd: "claude",
+        pr: "",
       ),
       PaneSnapshot(
         id: "%2",
+        window_id: "@1",
+        window_name: "claude",
+        auto_rename: True,
+        pb_auto_name: "",
+        pane_title: "macbook",
+        host: "macbook",
         path: "/repo",
         command: "nvim",
         color: "",
@@ -51,6 +79,7 @@ pub fn parse_snapshots_and_diff_test() {
         git: "",
         dir: "",
         cmd: "",
+        pr: "",
       ),
     ]
 
@@ -64,6 +93,8 @@ pub fn parse_snapshots_and_diff_test() {
           prefix: "",
           git: "#[fg=#c4a7e7]main#[default]",
           dir: "~/repo",
+          project_label: "repo",
+          pr: "",
         ),
       ),
     ])

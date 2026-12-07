@@ -243,6 +243,16 @@ if [[ "$OS_TYPE" == "mac" ]]; then
     tmux attach-session -t main 2>/dev/null || tmux new-session -s main
   fi
 
+  # Show system info once in the first pane of a new tmux session
+  if [[ -n "$TMUX" ]] && [[ -z "$(tmux show-option -gqv @fetch_shown 2>/dev/null)" ]]; then
+    tmux set-option -g @fetch_shown 1 2>/dev/null
+    if command -v fastfetch >/dev/null 2>&1; then
+      fastfetch
+    elif command -v neofetch >/dev/null 2>&1; then
+      neofetch
+    fi
+  fi
+
   # Weekly backup reminder (show once per week)
   BACKUP_REMINDER_FILE="$HOME/.last-backup-reminder"
   if [ ! -f "$BACKUP_REMINDER_FILE" ] || [ $(( ($(date +%s) - $(stat -f %m "$BACKUP_REMINDER_FILE" 2>/dev/null || echo 0)) / 86400 )) -gt 7 ]; then
@@ -290,6 +300,36 @@ command -v mise >/dev/null 2>&1 && eval "$(mise activate zsh)"
 
 # fnox: per-directory secrets from 1Password; after mise so the shim is on PATH
 command -v fnox >/dev/null 2>&1 && eval "$(fnox activate zsh)"
+
+# Surface SSH intent in tmux pane titles:
+# - Locally: label the pane `ssh <host>` while connected, clear on exit (remote OSC 2 overrides it).
+# - Remotely (plain SSH without remote tmux): emit `<host>: <cmd>` via OSC 2 back to the outer pane.
+if command -v pane-title >/dev/null 2>&1; then
+  ssh() {
+    local arg host="" skip=0
+    for arg in "$@"; do
+      if (( skip )); then skip=0; continue; fi
+      case "$arg" in
+        -[bcDEeFIiJLlmOopQRSWw]) skip=1 ;;
+        -*) ;;
+        *) host="${arg##*@}"; break ;;
+      esac
+    done
+    [[ -n "$host" ]] && pane-title "ssh $host"
+    command ssh "$@"
+    local rc=$?
+    pane-title --clear
+    return $rc
+  }
+fi
+
+if [[ -n "${SSH_CONNECTION:-}" && -z "${TMUX:-}" ]]; then
+  _ssh_pane_preexec() { printf '\033]2;%s: %s\007' "${HOST%%.*}" "${1%%$'\n'*}" >/dev/tty 2>/dev/null; }
+  _ssh_pane_precmd()  { printf '\033]2;%s: %s\007' "${HOST%%.*}" "${PWD/#$HOME/~}" >/dev/tty 2>/dev/null; }
+  autoload -Uz add-zsh-hook
+  add-zsh-hook preexec _ssh_pane_preexec
+  add-zsh-hook precmd _ssh_pane_precmd
+fi
 
 # Per-machine additions that do not belong in the shared config
 [[ -f "$HOME/.zshrc.local" ]] && source "$HOME/.zshrc.local"

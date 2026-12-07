@@ -1,43 +1,106 @@
 #!/usr/bin/env bash
-# bar-pr: open pull requests per repo, from gh. Repos file (~/.config/tmux/bar/repos,
-# BAR_PR_REPOS overrides): one "<owner>/<repo> [gh-account]" per line; with an account,
-# gh runs as that login and "to review" means requested from it.
+# bar-pr: open pull requests per repo or group, from gh.
+# Repos file (~/.config/tmux/bar/repos, BAR_PR_REPOS overrides):
+#   <owner>/<repo> [gh-account]
+#   <group> <owner>/<repo> [gh-account]
+# Lines sharing a <group> are rolled up into one summary under that group name.
 . "$(dirname "$(readlink -f "$0")")/bar-lib"
 INTERVAL=300
 REPOS="${BAR_PR_REPOS:-${XDG_CONFIG_HOME:-$HOME/.config}/tmux/bar/repos}"
 
-# stdin: gh pr list json. $1 repo label, $2 login that counts as "me".
+# stdin: gh pr list json array. $1 label, $2 login that counts as "me".
 summarise() {
   jq -r --arg repo "$1" --arg me "$2" '
     [.[] | select(.isDraft | not)] as $prs
     | if ($prs | length) == 0 then empty else
       ([$prs[] | select(.reviewDecision == "APPROVED")] | length) as $approved
       | ([$prs[] | select(.author.login != $me) | select(any(.reviewRequests[]?; .login == $me))] | length) as $mine
-      | "#[fg=#c4a7e7]\($repo)#[fg=#e0def4] \($prs | length) open · \($approved) approved · "
-        + (if $mine > 0 then "#[fg=#f6c177]\($mine) to review#[fg=#e0def4]" else "\($mine) to review" end)
+      | "#[fg=#c4a7e7]\($repo) "
+        + "#[fg=#ebbcba]\($prs | length) open"
+        + (if $approved > 0 then "#[fg=#6e6a86] · #[fg=#9ccfd8]\($approved) approved" else "" end)
+        + (if $mine > 0 then "#[fg=#6e6a86] · #[fg=#f6c177]\($mine) for you" else "" end)
+        + "#[fg=#e0def4]"
       end'
 }
 
-one_repo() {
-  local repo=$1 account=${2:-} token me
-  token=$([ -n "$account" ] && env -u GH_TOKEN -u GITHUB_TOKEN gh auth token --hostname github.com --user "$account" 2>/dev/null)
-  me=${account:-$(gh api user --jq .login 2>/dev/null)}
+# Parse repos file into tab-separated "group\trepo\taccount" lines.
+parse_entries() {
+  local c1 c2 c3 _
+  while read -r c1 c2 c3 _; do
+    case "$c1" in ''|'#'*) continue ;; esac
+    case "$c1" in
+      */*) printf '%s\t%s\t%s\n' "${c1##*/}" "$c1" "${c2:-}" ;;
+      *)   [ -n "$c2" ] && printf '%s\t%s\t%s\n' "$c1" "$c2" "${c3:-}" ;;
+    esac
+  done
+}
+
+fetch_repo() {
+  local repo=$1 token=$2 out=$3
   GH_TOKEN="${token:-${GH_TOKEN:-}}" gh pr list -R "$repo" --state open --limit 100 \
-    --json author,reviewDecision,reviewRequests,isDraft 2>/dev/null | summarise "${repo##*/}" "$me"
+    --json author,reviewDecision,reviewRequests,isDraft 2>/dev/null >"$out" || printf '[]\n' >"$out"
 }
 
 render() {
   [ -f "$REPOS" ] || return 0
-  local out="" repo account seg
-  while read -r repo account _; do
-    case "$repo" in ''|'#'*) continue ;; esac
-    seg=$(one_repo "$repo" "$account")
-    [ -n "$seg" ] && out+="${out:+ #[fg=#908caa]│#[fg=#e0def4] }$seg"
-  done <"$REPOS"
+  local tmp entries group repo account idx=0
+  tmp=$(mktemp -d)
+
+  entries=$(parse_entries <"$REPOS")
+  if [ -z "$entries" ]; then
+    rm -rf "$tmp"
+    return 0
+  fi
+
+  # Resolve each unique account token + login once.
+  local default_me=""
+  while IFS=$'\t' read -r _ _ account; do
+    if [ -n "$account" ]; then
+      if [ ! -f "$tmp/tok.$account" ]; then
+        env -u GH_TOKEN -u GITHUB_TOKEN gh auth token --hostname github.com --user "$account" \
+          2>/dev/null >"$tmp/tok.$account" || : >"$tmp/tok.$account"
+      fi
+    elif [ -z "$default_me" ]; then
+      default_me=$(gh api user --jq .login 2>/dev/null || true)
+    fi
+  done <<<"$entries"
+
+  # Preserve first-seen group order and fan out gh pr list calls in parallel.
+  local groups=() seen="|" pids=() tok me
+  while IFS=$'\t' read -r group repo account; do
+    case "$seen" in
+      *"|$group|"*) ;;
+      *) groups+=("$group"); seen+="$group|" ;;
+    esac
+    me=${account:-$default_me}
+    [ -f "$tmp/me.$group" ] || printf '%s' "$me" >"$tmp/me.$group"
+    tok=""
+    [ -n "$account" ] && tok=$(cat "$tmp/tok.$account")
+    idx=$((idx + 1))
+    fetch_repo "$repo" "$tok" "$tmp/g.$group.$idx.json" &
+    pids+=($!)
+    # Cap concurrency at 8 in-flight gh calls.
+    if [ "${#pids[@]}" -ge 8 ]; then
+      wait "${pids[0]}" 2>/dev/null || true
+      pids=("${pids[@]:1}")
+    fi
+  done <<<"$entries"
+  for pid in "${pids[@]}"; do wait "$pid" 2>/dev/null || true; done
+
+  local out="" seg opt
+  for group in "${groups[@]}"; do
+    me=$(cat "$tmp/me.$group" 2>/dev/null || true)
+    seg=$(jq -s 'add // []' "$tmp/g.$group."*.json 2>/dev/null | summarise "$group" "$me")
+    opt="@bar_pr_$(printf '%s' "$group" | tr '-' '_' | tr -cd 'a-zA-Z0-9_')"
+    tmux set -g "$opt" "$seg" 2>/dev/null || true
+    [ -n "$seg" ] && out+="${out:+ #[fg=#6e6a86]│#[fg=#e0def4] }$seg"
+  done
+  rm -rf "$tmp"
   printf '%s' "$out"
 }
 
 case "${1:-}" in
   summarise) shift; summarise "$@" ;;
+  parse) parse_entries ;;
   *) bar_main "$@" ;;
 esac

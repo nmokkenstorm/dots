@@ -11,11 +11,12 @@ import panebar/config
 import panebar/git
 import panebar/pane.{type PathData, PathData}
 import panebar/sys
+import panebar/window.{WindowPane}
 import simplifile
 
 const interval_ms = 2500
 
-const list_format = "#{pane_id}\t#{pane_current_path}\t#{pane_current_command}\t#{@pb_color}\t#{@pb_text}\t#{@pb_prefix}\t#{@pb_git}\t#{@pb_dir}\t#{@pb_cmd}"
+const list_format = "#{pane_id}\t#{window_id}\t#{window_name}\t#{automatic-rename}\t#{@pb_auto_name}\t#{pane_title}\t#{host}\t#{pane_current_path}\t#{pane_current_command}\t#{@pb_color}\t#{@pb_text}\t#{@pb_prefix}\t#{@pb_git}\t#{@pb_dir}\t#{@pb_cmd}\t#{@pb_pr}"
 
 pub fn state_dir() -> String {
   let base = case envoy.get("XDG_STATE_HOME") {
@@ -58,14 +59,42 @@ pub fn tick() -> Nil {
 
       let fallback_color = read_default_color()
       let home = home_dir()
+      let pr_by_space = read_pr_by_space(unique_paths, home)
 
       let computed =
         sys.parallel_map(unique_paths, fn(path) {
-          #(path, compute_path_data(path, home, fallback_color))
+          #(path, compute_path_data(path, home, fallback_color, pr_by_space))
         })
         |> dict.from_list
 
-      case pane.diff_tmux_args(panes, computed) {
+      let pane_args = pane.diff_tmux_args(panes, computed)
+      let window_panes =
+        list.map(panes, fn(p) {
+          let label = case dict.get(computed, p.path) {
+            Ok(data) -> data.project_label
+            Error(_) -> ""
+          }
+          WindowPane(
+            window_id: p.window_id,
+            window_name: p.window_name,
+            auto_rename: p.auto_rename,
+            pb_auto_name: p.pb_auto_name,
+            project_label: label,
+            pane_title: p.pane_title,
+            host: p.host,
+            command: pane.normalize_command(p.command),
+          )
+        })
+      let win_args = window.diff_window_args(window_panes)
+
+      let all_args = case pane_args, win_args {
+        [], [] -> []
+        [], w -> w
+        p, [] -> p
+        p, w -> list.flatten([p, [";"], w])
+      }
+
+      case all_args {
         [] -> Nil
         args -> {
           let _ = sys.run_status("tmux", args)
@@ -98,7 +127,32 @@ fn read_default_color() -> String {
   }
 }
 
-fn compute_path_data(path: String, home: String, fallback_color: String) -> PathData {
+fn read_pr_by_space(paths: List(String), home: String) -> dict.Dict(String, String) {
+  let spaces =
+    paths
+    |> list.map(fn(p) { pane.space_from_path(p, home) })
+    |> list.unique
+
+  list.map(spaces, fn(space) {
+    let opt = case space {
+      "" -> "@bar_pr"
+      s -> "@bar_pr_" <> s
+    }
+    let val = case sys.run_output("tmux", ["show-option", "-gqv", opt]) {
+      Ok(raw) -> string.trim(raw)
+      Error(_) -> ""
+    }
+    #(space, val)
+  })
+  |> dict.from_list
+}
+
+fn compute_path_data(
+  path: String,
+  home: String,
+  fallback_color: String,
+  pr_by_space: dict.Dict(String, String),
+) -> PathData {
   let git_top = git_rev_parse(path, ["--show-toplevel"])
   let git_common_parent = case git_top {
     None -> None
@@ -113,6 +167,20 @@ fn compute_path_data(path: String, home: String, fallback_color: String) -> Path
     Some(_) -> read_git_segment(path)
   }
   let dir = pane.shorten_path(path, home)
+  let project_label = case project.prefix {
+    "" ->
+      case git_common_parent, git_top {
+        Some(common), _ -> basename(common)
+        None, Some(top) -> basename(top)
+        None, None -> ""
+      }
+    prefix -> prefix
+  }
+  let space = pane.space_from_path(path, home)
+  let pr = case dict.get(pr_by_space, space) {
+    Ok(v) -> v
+    Error(_) -> ""
+  }
 
   PathData(
     color: project.color,
@@ -120,7 +188,22 @@ fn compute_path_data(path: String, home: String, fallback_color: String) -> Path
     prefix: project.prefix,
     git: git_seg,
     dir: dir,
+    project_label: project_label,
+    pr: pr,
   )
+}
+
+fn basename(path: String) -> String {
+  path
+  |> string.split("/")
+  |> list.filter(fn(s) { s != "" })
+  |> list.last
+  |> fn(r) {
+    case r {
+      Ok(name) -> name
+      Error(_) -> ""
+    }
+  }
 }
 
 fn git_rev_parse(path: String, extra: List(String)) -> Option(String) {

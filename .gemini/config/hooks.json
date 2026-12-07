@@ -1,0 +1,25 @@
+{
+  "pane-title": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "agy-pane-title",
+        "timeout": 5
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "agy-pane-title",
+        "timeout": 5
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "agy-pane-title",
+        "timeout": 5
+      }
+    ]
+  }
+}
