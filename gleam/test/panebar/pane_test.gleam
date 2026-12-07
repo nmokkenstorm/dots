@@ -39,8 +39,8 @@ pub fn space_from_path_test() {
 
 pub fn parse_snapshots_and_diff_test() {
   let raw =
-    "%1\t@1\tclaude\t1\t\tmacbook\tmacbook\t/repo\t2.1.45\t#c4a7e7\t#191724\t\t\t~/repo\tclaude\t\n"
-    <> "%2\t@1\tclaude\t1\t\tmacbook\tmacbook\t/repo\tnvim\t\t\t\t\t\t\t\n"
+    "%1\t@1\tclaude\t1\t\tmacbook\tmacbook\t/repo\t2.1.45\t#c4a7e7\t#191724\t\t\t~/repo\tclaude\t\t47% $1.20\n"
+    <> "%2\t@1\tclaude\t1\t\tmacbook\tmacbook\t/repo\tnvim\t\t\t\t\t\t\t\tstale\n"
 
   let snapshots = pane.parse_snapshots(raw)
   assert snapshots
@@ -62,6 +62,7 @@ pub fn parse_snapshots_and_diff_test() {
         dir: "~/repo",
         cmd: "claude",
         pr: "",
+        usage: "47% $1.20",
       ),
       PaneSnapshot(
         id: "%2",
@@ -80,6 +81,7 @@ pub fn parse_snapshots_and_diff_test() {
         dir: "",
         cmd: "",
         pr: "",
+        usage: "stale",
       ),
     ]
 
@@ -144,5 +146,12 @@ pub fn parse_snapshots_and_diff_test() {
       "%2",
       "@pb_cmd",
       "nvim",
+      ";",
+      "set-option",
+      "-pq",
+      "-t",
+      "%2",
+      "@pb_usage",
+      "",
     ]
 }

@@ -48,6 +48,11 @@ ACCOUNT="${DIM}[${ACCOUNT_NAME}]${RESET} "
 [ -z "$CONFIG_DIR" ] && ACCOUNT="${RED}[unset]${RESET} "
 printf '%b\n' "${ACCOUNT}${DIM}[${MODEL}]${RESET} ${PROJECT}${GIT_INFO} ${DIM}|${RESET} ${BAR_COLOR}${PCT}%${RESET}"
 
+# Mirror per-session context % and spend to the tmux pane border and work daily ledger
+if command -v usage-report >/dev/null 2>&1; then
+  printf '%s' "$input" | usage-report claude >/dev/null 2>&1 &
+fi
+
 # Delegate to project-local statusline script if present (avoid self-recursion)
 if [ -n "$PROJECT_DIR" ]; then
   LOCAL_SCRIPT="${PROJECT_DIR}/.claude/statusline.sh"

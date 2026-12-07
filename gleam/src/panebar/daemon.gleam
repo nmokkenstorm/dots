@@ -16,7 +16,7 @@ import simplifile
 
 const interval_ms = 2500
 
-const list_format = "#{pane_id}\t#{window_id}\t#{window_name}\t#{automatic-rename}\t#{@pb_auto_name}\t#{pane_title}\t#{host}\t#{pane_current_path}\t#{pane_current_command}\t#{@pb_color}\t#{@pb_text}\t#{@pb_prefix}\t#{@pb_git}\t#{@pb_dir}\t#{@pb_cmd}\t#{@pb_pr}"
+const list_format = "#{pane_id}\t#{window_id}\t#{window_name}\t#{automatic-rename}\t#{@pb_auto_name}\t#{pane_title}\t#{host}\t#{pane_current_path}\t#{pane_current_command}\t#{@pb_color}\t#{@pb_text}\t#{@pb_prefix}\t#{@pb_git}\t#{@pb_dir}\t#{@pb_cmd}\t#{@pb_pr}\t#{@pb_usage}"
 
 pub fn state_dir() -> String {
   let base = case envoy.get("XDG_STATE_HOME") {

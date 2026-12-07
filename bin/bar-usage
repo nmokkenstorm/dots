@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# bar-usage: account-wide billing & quota summary for the tmux bottom bar.
+#   Claude work (~/.claude):          today's USD spend summed across sessions
+#   Claude personal (~/.claude-personal): 5h and 7d subscription plan %
+#   agy (~/.gemini/antigravity-cli):  remaining quota % from agy-quota.json
+. "$(dirname "$(readlink -f "$0")")/bar-lib"
+INTERVAL=60
+STATE="${USAGE_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/usage}"
+PERSONAL_DIR="${CLAUDE_PERSONAL_DIR:-$HOME/.claude-personal}"
+TTL=300
+
+pct_color() {
+  local p=$1
+  if [ "$p" -ge 90 ]; then printf '#eb6f92'
+  elif [ "$p" -ge 70 ]; then printf '#f6c177'
+  else printf '#9ccfd8'; fi
+}
+
+rem_color() {
+  local p=$1
+  if [ "$p" -le 10 ]; then printf '#eb6f92'
+  elif [ "$p" -le 30 ]; then printf '#f6c177'
+  else printf '#9ccfd8'; fi
+}
+
+read_personal_token() {
+  local hash svc creds=""
+  hash=$(printf '%s' "$PERSONAL_DIR" | shasum -a 256 2>/dev/null | cut -c1-8 || true)
+  svc="Claude Code-credentials-${hash}"
+  if command -v security >/dev/null 2>&1; then
+    creds=$(security find-generic-password -s "$svc" -w 2>/dev/null || true)
+  fi
+  [ -z "$creds" ] && [ -f "$PERSONAL_DIR/.credentials.json" ] && creds=$(cat "$PERSONAL_DIR/.credentials.json" 2>/dev/null || true)
+  [ -n "$creds" ] && jq -r '.claudeAiOauth.accessToken // empty' <<<"$creds" 2>/dev/null
+}
+
+refresh_personal() {
+  local cache="$STATE/claude-personal.json" tmp token
+  token=$(read_personal_token)
+  [ -n "$token" ] || return 1
+  tmp=$(mktemp "$STATE/personal.XXXXXX")
+  if curl -sf --max-time 10 https://api.anthropic.com/api/oauth/usage \
+      -H "Authorization: Bearer $token" \
+      -H "anthropic-beta: oauth-2025-04-20" >"$tmp" \
+      && jq -e '.five_hour or .seven_day' "$tmp" >/dev/null 2>&1; then
+    mv "$tmp" "$cache"
+    return 0
+  fi
+  rm -f "$tmp"
+  touch "$cache"
+}
+
+cache_age() {
+  [ -f "$1" ] || { echo "$((TTL + 1))"; return; }
+  echo "$(( $(date +%s) - $(stat -f %m "$1" 2>/dev/null || stat -c %Y "$1") ))"
+}
+
+summarise_work() {
+  local dir="$STATE/claude-work-${1:-$(date +%Y-%m-%d)}"
+  [ -d "$dir" ] || return 0
+  local total
+  total=$(awk '{ sum += $1 } END { if (sum > 0) printf "%.2f", sum }' "$dir"/* 2>/dev/null)
+  [ -n "$total" ] && printf '#[fg=#908caa]work #[fg=#ebbcba]$%s#[fg=#e0def4]' "$total"
+}
+
+summarise_personal() {
+  local file=$1
+  [ -s "$file" ] || return 0
+  jq -r '
+    def pcol($p): if $p >= 90 then "#eb6f92" elif $p >= 70 then "#f6c177" else "#9ccfd8" end;
+    (.five_hour.utilization? | if . == null then null else floor end) as $h5
+    | (.seven_day.utilization? | if . == null then null else floor end) as $d7
+    | if ($h5 == null and $d7 == null) then empty else
+        "#[fg=#908caa]pers "
+        + ([
+            (if $h5 != null then "#[fg=#6e6a86]5h #[fg=\(pcol($h5))]\($h5)%" else empty end),
+            (if $d7 != null then "#[fg=#6e6a86]7d #[fg=\(pcol($d7))]\($d7)%" else empty end)
+          ] | join(" "))
+        + "#[fg=#e0def4]"
+      end
+  ' "$file" 2>/dev/null
+}
+
+summarise_agy() {
+  local file=$1
+  [ -s "$file" ] || return 0
+  jq -r '
+    def rcol($p): if $p <= 10 then "#eb6f92" elif $p <= 30 then "#f6c177" else "#9ccfd8" end;
+    [to_entries[] | .value | select(type == "object" and (.disabled // false | not) and .remaining_fraction != null)] as $buckets
+    | if ($buckets | length) == 0 then empty else
+        ($buckets | min_by(.remaining_fraction)) as $b
+        | (($b.remaining_fraction * 100) | floor) as $pct
+        | "#[fg=#908caa]agy #[fg=\(rcol($pct))]\($pct)%#[fg=#e0def4]"
+      end
+  ' "$file" 2>/dev/null
+}
+
+render() {
+  mkdir -p "$STATE"
+  local pcache="$STATE/claude-personal.json" lock="$STATE/personal.lock"
+  if [ "$(cache_age "$pcache")" -gt "$TTL" ] && mkdir "$lock" 2>/dev/null; then
+    ( refresh_personal; rmdir "$lock" ) >/dev/null 2>&1 &
+  fi
+
+  local out="" seg
+  for seg in \
+    "$(summarise_work)" \
+    "$(summarise_personal "$pcache")" \
+    "$(summarise_agy "$STATE/agy-quota.json")"; do
+    [ -n "$seg" ] && out+="${out:+ #[fg=#6e6a86]·#[fg=#e0def4] }$seg"
+  done
+  printf '%s' "$out"
+}
+
+case "${1:-}" in
+  summarise-work)     summarise_work "${2:-}" ;;
+  summarise-personal) summarise_personal "$2" ;;
+  summarise-agy)      summarise_agy "$2" ;;
+  *)                  bar_main "$@" ;;
+esac

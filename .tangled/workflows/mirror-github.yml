@@ -1,0 +1,22 @@
+# Mirror pushes on main to GitHub (scripts/mirror-github.sh).
+# Secret: GITHUB_MIRROR_TOKEN (fine-grained PAT with contents:write on nmokkenstorm/dots).
+when:
+  - event: ["push"]
+    branch: main
+
+engine: nixery
+
+dependencies:
+  nixpkgs:
+    - bash
+    - cacert
+    - coreutils
+    - git
+
+environment:
+  GITHUB_MIRROR_REPO: "nmokkenstorm/dots"
+  GITHUB_MIRROR_BRANCH: "main"
+
+steps:
+  - name: mirror main to github
+    command: bash scripts/mirror-github.sh

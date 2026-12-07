@@ -23,6 +23,7 @@ pub type PaneSnapshot {
     dir: String,
     cmd: String,
     pr: String,
+    usage: String,
   )
 }
 
@@ -80,6 +81,7 @@ fn parse_snapshot_line(line: String) -> Result(PaneSnapshot, Nil) {
       dir,
       cmd,
       pr,
+      usage,
     ]
       if id != ""
     ->
@@ -100,6 +102,7 @@ fn parse_snapshot_line(line: String) -> Result(PaneSnapshot, Nil) {
         dir: dir,
         cmd: cmd,
         pr: pr,
+        usage: usage,
       ))
     _ -> Error(Nil)
   }
@@ -172,6 +175,7 @@ pub fn diff_tmux_args(
             maybe_set(pane.id, "@pb_dir", pane.dir, data.dir),
             maybe_set(pane.id, "@pb_cmd", pane.cmd, cmd),
             maybe_set(pane.id, "@pb_pr", pane.pr, data.pr),
+            maybe_clear_stale_usage(pane.id, cmd, pane.usage),
           ]
           |> list.filter(fn(args) { args != [] })
         }
@@ -181,6 +185,24 @@ pub fn diff_tmux_args(
   commands
   |> list.intersperse([";"])
   |> list.flatten
+}
+
+fn maybe_clear_stale_usage(
+  pane_id: String,
+  cmd: String,
+  current_usage: String,
+) -> List(String) {
+  case current_usage == "" || is_agent_command(cmd) {
+    True -> []
+    False -> ["set-option", "-pq", "-t", pane_id, "@pb_usage", ""]
+  }
+}
+
+fn is_agent_command(cmd: String) -> Bool {
+  case string.lowercase(cmd) {
+    "claude" | "antigravity" | "agy" -> True
+    _ -> False
+  }
 }
 
 fn maybe_set(
