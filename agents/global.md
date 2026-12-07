@@ -172,6 +172,12 @@ Default: no comment at all. Write one only when the WHY is non-obvious (hidden c
 - Approvals expire. Before acting on a yes to an external change (post, push, merge, prod approval, ticket edit), check when the question was asked and answered against the current date. If it predates the current working session, or the context has moved since, treat it as outdated and ask again
 - Briefs for spawned agents and pane sessions carry both rules verbatim; a subagent cannot see the conversation where the yes was given
 
+### Tmux Pane Titles
+
+- Claude and Gemini (Antigravity) are invited to proactively set their tmux pane title via `pane-title "<short intent>"` (on PATH, portable across local tmux and SSH via OSC 2)
+- Keep titles concise (~30-40 chars) and concrete: name the active task or phase (for example `fixing auth retry` or `reviewing PR 412`), and update when the focus shifts or wraps up
+- Clear back to default with `pane-title --clear` if returning to an idle shell
+
 ### Session Teardown
 
 - When Niels says the session is done ("done here", "we're done"), the agent may close the tmux pane it runs in (`tmux kill-pane -t "$TMUX_PANE"`) after wrapping up. Standing permission, granted 2026-08-25; no need to ask again

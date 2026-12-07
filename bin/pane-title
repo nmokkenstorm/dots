@@ -1,0 +1,25 @@
+#!/bin/sh
+# pane-title: portably set or clear the current tmux pane / terminal title.
+# Works locally inside tmux (even from background hooks without a tty) and
+# over SSH / plain terminals via OSC 2 (\033]2;...\007).
+#
+#   pane-title <title...>
+#   pane-title --clear
+set -eu
+
+if [ "${1:-}" = "--clear" ]; then
+  title="$(hostname -s 2>/dev/null || hostname)"
+else
+  title="$*"
+fi
+
+# Strip control characters / newlines so OSC sequences stay well-formed.
+title=$(printf '%s' "$title" | tr '\r\n\t' '   ' | tr -d '\000-\037\177')
+
+if [ -n "${TMUX:-}" ] && [ -n "${TMUX_PANE:-}" ] && command -v tmux >/dev/null 2>&1; then
+  tmux select-pane -t "$TMUX_PANE" -T "$title" 2>/dev/null || true
+elif [ -w /dev/tty ]; then
+  printf '\033]2;%s\007' "$title" >/dev/tty 2>/dev/null || true
+elif [ -t 1 ]; then
+  printf '\033]2;%s\007' "$title"
+fi

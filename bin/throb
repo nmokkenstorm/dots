@@ -108,7 +108,13 @@ case "${1:-}" in
       step=0
       while tmux has-session 2>/dev/null; do
         thought=$(current_thought "$step")
-        tmux set -g @throb_line "$(render "$step" "$thought")" 2>/dev/null || break
+        music=$(tmux show -gqv @bar_music 2>/dev/null)
+        if [ -n "$music" ] && { [ -z "$thought" ] || [ $(( (step / ROTATE_EVERY) % 2 )) -eq 1 ]; }; then
+          line="$music"
+        else
+          line=$(render "$step" "$thought")
+        fi
+        tmux set -g @throb_line "$line" 2>/dev/null || break
         # refresh-client needs a named client: this loop has none of its own.
         tmux list-clients -F '#{client_name}' 2>/dev/null |
           while read -r c; do tmux refresh-client -S -t "$c" 2>/dev/null; done

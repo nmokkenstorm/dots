@@ -23,21 +23,34 @@ class BarPr(unittest.TestCase):
     def test_counts_open_approved_and_requested_from_me(self):
         prs = [pr("me", "APPROVED"), pr("other", requested=("me",)), pr("other"), pr("me", draft=True)]
         out = run("bar-pr", ["ai-gateway", "me"], prs)
-        self.assertIn("ai-gateway#[fg=#e0def4] 3 open", out)
-        self.assertIn("1 approved", out)
-        self.assertIn("1 to review", out)
+        self.assertIn("#[fg=#c4a7e7]ai-gateway #[fg=#ebbcba]3 open", out)
+        self.assertIn("#[fg=#9ccfd8]1 approved", out)
+        self.assertIn("#[fg=#f6c177]1 for you", out)
 
-    def test_zero_to_review_is_not_highlighted(self):
+    def test_zero_counts_are_omitted(self):
         out = run("bar-pr", ["ai-gateway", "me"], [pr("me")])
-        self.assertIn("0 to review", out)
+        self.assertIn("1 open", out)
+        self.assertNotIn("approved", out)
+        self.assertNotIn("for you", out)
         self.assertNotIn("#[fg=#f6c177]", out)
+        self.assertNotIn("#[fg=#9ccfd8]", out)
 
     def test_my_own_pr_requesting_me_does_not_count(self):
         out = run("bar-pr", ["ai-gateway", "me"], [pr("me", requested=("me",))])
-        self.assertIn("0 to review", out)
+        self.assertNotIn("for you", out)
 
     def test_empty_repo_renders_nothing(self):
         self.assertEqual(run("bar-pr", ["ai-gateway", "me"], []), "")
+
+    def test_parse_entries_supports_grouped_and_ungrouped_lines(self):
+        raw = "# comment\nDPG/ai-gateway acct1\ndpg DPG/cicd acct1\nriotbyte org/app acct2\n"
+        out = subprocess.run([str(BIN / "bar-pr"), "parse"], input=raw,
+                             capture_output=True, text=True, check=True).stdout
+        self.assertEqual(out.splitlines(), [
+            "ai-gateway\tDPG/ai-gateway\tacct1",
+            "dpg\tDPG/cicd\tacct1",
+            "riotbyte\torg/app\tacct2",
+        ])
 
 
 NOW_MS = int(time.time() * 1000)
@@ -66,8 +79,8 @@ class BarMusic(unittest.TestCase):
         self.assertIn("PLAY", out)
         self.assertNotIn("PAUSE", out)
 
-    def test_paused_track_is_marked(self):
-        self.assertIn("PAUSE", run("bar-music", [], track(playing=False)))
+    def test_paused_track_is_hidden(self):
+        self.assertEqual(run("bar-music", [], track(playing=False)), "")
 
     def test_title_without_artist_shows_title_alone(self):
         out = run("bar-music", [], track(artist=None))
