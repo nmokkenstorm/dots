@@ -1,0 +1,26 @@
+when:
+  - event: ["push", "pull_request"]
+    branch: main
+
+engine: nixery
+
+dependencies:
+  nixpkgs:
+    - python3
+    - bash
+    - jq
+    - gnugrep
+    - coreutils
+
+steps:
+  - name: check bash syntax
+    command: |
+      set -euo pipefail
+      bash -n install.sh bin/bar-lib
+      for f in bin/*; do
+        [ -f "$f" ] || continue
+        head -n 1 "$f" | grep -q 'bash' && bash -n "$f"
+      done
+
+  - name: run test suite
+    command: python3 -m unittest discover -s tests -v
