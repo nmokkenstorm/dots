@@ -11,6 +11,15 @@ DOTFILE = (ROOT / ".config/zscaler-schedule/schedule").read_text()
 MONDAY = "2026-11-16"
 TUESDAY = "2026-11-17"
 SATURDAY = "2026-11-21"
+FAKE_LAUNCHCTL = """#!/bin/bash
+[[ "$1" == print ]] || exit 0
+label="${2##*/}"
+count_file="$FAKE_STATE/$label"
+prints=$(( $(cat "$count_file" 2>/dev/null || echo 0) + 1 ))
+echo "$prints" >"$count_file"
+unloaded_var="FAKE_UNLOADED_${label//./_}"
+(( prints > ${!unloaded_var:-${FAKE_UNLOADED:-1}} ))
+"""
 
 
 class ZscalerScheduleTests(unittest.TestCase):
@@ -26,6 +35,12 @@ class ZscalerScheduleTests(unittest.TestCase):
         self.schedule_file = self.dir / "schedule"
         self.hold_file = self.dir / "hold"
         self.watermark = self.state / "last-tick"
+        fake_bin = base / "bin"
+        fake_state = base / "launchctl"
+        fake_bin.mkdir()
+        fake_state.mkdir()
+        (fake_bin / "launchctl").write_text(FAKE_LAUNCHCTL)
+        (fake_bin / "launchctl").chmod(0o755)
         self.env = {
             **os.environ,
             "ZSCALER_SCHEDULE_DRY": "1",
@@ -33,6 +48,9 @@ class ZscalerScheduleTests(unittest.TestCase):
             "ZSCALER_SCHEDULE_CONFIG": str(self.dir),
             "ZSCALER_SCHEDULE_STATE": str(self.state),
             "ZSCALER_SCHEDULE_BIN": str(base / "not-installed"),
+            "ZSCALER_SCHEDULE_RETRY_DELAY": "0",
+            "PATH": f"{fake_bin}:{os.environ['PATH']}",
+            "FAKE_STATE": str(fake_state),
         }
 
     def tearDown(self):
@@ -45,18 +63,18 @@ class ZscalerScheduleTests(unittest.TestCase):
                 path.parent.mkdir(exist_ok=True)
                 path.write_text(content if path != self.watermark else content + "\n")
 
-    def run_schedule(self, action, now):
+    def run_schedule(self, action, now, **fake):
         return subprocess.run(
             ["/bin/bash", SCHEDULE, action, str(self.dir), "501"],
-            env={**self.env, "ZSCALER_SCHEDULE_NOW": now}, text=True, capture_output=True, timeout=10,
+            env={**self.env, **fake, "ZSCALER_SCHEDULE_NOW": now}, text=True, capture_output=True, timeout=10,
         )
 
     def tick(self, now):
         result = self.run_schedule("tick", now)
         self.assertEqual(result.returncode, 0, result.stderr)
-        if "bootout system/com.zscaler.tunnel" in result.stdout:
+        if "switching off" in result.stdout:
             return "off"
-        if "bootstrap system /Library/LaunchDaemons/com.zscaler.tunnel.plist" in result.stdout:
+        if "switching on" in result.stdout:
             return "on"
         return "skipped" if "skipped" in result.stdout else "nothing"
 
@@ -113,6 +131,36 @@ class ZscalerScheduleTests(unittest.TestCase):
         self.files("OFF_ENABLED=false\n")
         self.assertIn("skipped", self.run_schedule("off", f"{TUESDAY} 12:00").stdout)
         self.assertIn("switching on", self.run_schedule("on", f"{TUESDAY} 12:00").stdout)
+
+    def test_switch_on_checks_each_daemon_and_retries(self):
+        tunnel = "would run: launchctl bootstrap system /Library/LaunchDaemons/com.zscaler.tunnel.plist"
+        tray = "would run: launchctl bootstrap gui/501 /Library/LaunchAgents/com.zscaler.tray.plist"
+        kickstart = "would run: launchctl kickstart -k gui/501/com.zscaler.tray"
+        cases = [
+            ("loads first time", {}, 0, 1, tray),
+            ("tunnel needs a second bootstrap", {"FAKE_UNLOADED_com_zscaler_tunnel": "2"}, 0, 2, tray),
+            ("tunnel never loads", {"FAKE_UNLOADED_com_zscaler_tunnel": "99"}, 1, 3, tray),
+            ("already running", {"FAKE_UNLOADED": "0"}, 0, 0, kickstart),
+        ]
+        for name, fake, code, bootstraps, tray_line in cases:
+            with self.subTest(name):
+                for counter in Path(self.env["FAKE_STATE"]).iterdir():
+                    counter.unlink()
+                result = self.run_schedule("on", f"{TUESDAY} 12:00", **fake)
+                self.assertEqual(result.returncode, code, result.stdout)
+                self.assertEqual(result.stdout.count(tunnel), bootstraps)
+                self.assertIn(tray_line, result.stdout)
+                self.assertEqual("tunnel not loaded" in result.stdout, code == 1)
+
+    def test_a_failed_switch_on_is_retried_on_the_next_tick(self):
+        self.files(last=f"{TUESDAY} 07:55")
+        stuck = {"FAKE_UNLOADED_com_zscaler_tunnel": "99"}
+        self.assertEqual(self.run_schedule("tick", f"{TUESDAY} 08:00", **stuck).returncode, 0)
+        self.assertEqual(self.watermark.read_text(), f"{TUESDAY} 07:55\n")
+        for counter in Path(self.env["FAKE_STATE"]).iterdir():
+            counter.unlink()
+        self.assertEqual(self.tick(f"{TUESDAY} 08:05"), "on")
+        self.assertEqual(self.watermark.read_text(), f"{TUESDAY} 08:05\n")
 
     def test_injected_content_is_never_run(self):
         marker = Path(self.tmp.name) / "pwned"

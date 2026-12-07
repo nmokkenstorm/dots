@@ -11,7 +11,8 @@
 #
 # Tests: ZSCALER_SCHEDULE_DRY=1 prints commands instead of running them;
 # ZSCALER_SCHEDULE_NOW="YYYY-MM-DD HH:MM" and ZSCALER_SCHEDULE_STATE override the
-# clock and the state directory.
+# clock and the state directory; ZSCALER_SCHEDULE_RETRY_DELAY the seconds between
+# bootstrap attempts.
 
 set -uo pipefail
 
@@ -35,6 +36,7 @@ now="${ZSCALER_SCHEDULE_NOW:-$(date '+%Y-%m-%d %H:%M')}"
 today="${now%% *}"
 clock="${now##* }"
 weekday="$(date -j -f %Y-%m-%d "$today" +%u)"
+retry_delay="${ZSCALER_SCHEDULE_RETRY_DELAY:-5}"
 
 log() { echo "$now $*"; }
 
@@ -104,12 +106,36 @@ switch_off() {
   run killall -HUP mDNSResponder
 }
 
+loaded() { launchctl print "$1" >/dev/null 2>&1; }
+
+# A bootstrap can fail with "5: Input/output error" and leave the daemon unloaded,
+# so its exit status is ignored and launchctl print decides.
+start_daemon() {
+  local attempt
+  for attempt in 1 2 3; do
+    loaded "system/com.zscaler.$1" && return 0
+    [[ "$attempt" == 1 ]] || sleep "$retry_delay"
+    run launchctl bootstrap system "/Library/LaunchDaemons/com.zscaler.$1.plist"
+  done
+  loaded "system/com.zscaler.$1" && return 0
+  log "$1 not loaded after 3 bootstraps"
+  return 1
+}
+
+# A tray left running while its daemons were gone hangs on "connecting" until restarted.
+start_tray() {
+  loaded "gui/$uid/com.zscaler.tray" && { run launchctl kickstart -k "gui/$uid/com.zscaler.tray"; return; }
+  run launchctl bootstrap "gui/$uid" /Library/LaunchAgents/com.zscaler.tray.plist
+}
+
 switch_on() {
+  local failed=0
   log "switching on"
   for daemon in UPMServiceController service tunnel; do
-    run launchctl bootstrap system "/Library/LaunchDaemons/com.zscaler.$daemon.plist"
+    start_daemon "$daemon" || failed=1
   done
-  run launchctl bootstrap "gui/$uid" /Library/LaunchAgents/com.zscaler.tray.plist
+  start_tray
+  return "$failed"
 }
 
 slots() {
@@ -140,9 +166,9 @@ tick() {
   after="$(last_tick)" || after="$clock"
   slot="$(due_slot "$after")"
   [[ "${slot##* }" == off ]] && switch_off
-  [[ "${slot##* }" == on ]] && switch_on
-  # Written after the action, so a tick killed halfway retries; both actions are
-  # safe to repeat.
+  [[ "${slot##* }" == on ]] && ! switch_on && { log "switch-on incomplete, next tick retries"; return; }
+  # Written after the action, so a tick killed halfway or a failed switch-on
+  # retries; both actions are safe to repeat.
   echo "$now" >"$watermark"
 }
 
@@ -158,10 +184,10 @@ status() {
   echo "next    ${next:-nothing more today}"
 }
 
-# A daemon that is already loaded or already gone makes launchctl fail; that is
-# the desired state either way, so the job always exits 0.
+# A daemon that is already gone makes bootout fail, which is the desired state, so
+# only a manual on that left a daemon unloaded exits non-zero.
 [[ "$action" == tick ]] && tick
 [[ "$action" == off ]] && switch_off
-[[ "$action" == on ]] && switch_on
+[[ "$action" == on ]] && { switch_on || exit 1; }
 [[ "$action" == status ]] && status
 exit 0
