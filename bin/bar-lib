@@ -26,12 +26,13 @@ bar_publish() {
 bar_on() {
   bar_running && return 0
   (
+    trap '' HUP
     trap 'bar_publish ""; rm -f "$BAR_PIDFILE"' EXIT
     while tmux has-session 2>/dev/null; do
       bar_publish "$(render)" || break
       sleep "$INTERVAL"
     done
-  ) >/dev/null 2>&1 &
+  ) </dev/null >/dev/null 2>&1 &
   echo $! >"$BAR_PIDFILE"
 }
 
