@@ -3,6 +3,10 @@
 Personal dotfiles: zsh, git, tmux, alacritty, nvim, starship, btop, and a few
 homegrown tools in `bin/`.
 
+Canonical repo and CI (Spindle, `.tangled/workflows/test.yml`) live on
+[Tangled](https://tangled.org/@mokkenstorm.dev/dots); GitHub is a mirror that
+follows `main`.
+
 ## Install
 
 ```sh
