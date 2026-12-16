@@ -344,3 +344,21 @@ if command -v claude-account >/dev/null 2>&1; then
   add-zsh-hook chpwd _claude_account
   _claude_account
 fi
+
+# Antigravity: default to --mode auto inside solo/playground roots, keep gated mode elsewhere
+if command -v agy >/dev/null 2>&1; then
+  agy() {
+    local arg roots="${AGY_SOLO_ROOTS:-$HOME/Developer/personal:$HOME/Developer/mokkenstorm-dev}" root
+    for arg in "$@"; do
+      case "$arg" in
+        --mode|--mode=*) command agy "$@"; return ;;
+      esac
+    done
+    for root in ${(s.:.)roots}; do
+      case "$PWD" in
+        "$root"|"$root"/*) command agy --mode auto "$@"; return ;;
+      esac
+    done
+    command agy "$@"
+  }
+fi
