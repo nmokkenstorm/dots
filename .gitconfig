@@ -52,7 +52,7 @@
 [gpg "ssh"]
 	allowedSignersFile = ~/.ssh/allowed_signers
 
-# Client-specific identities; git skips a missing include
+# Client identities and corporate network settings; git skips a missing include
 [include]
 	path = ~/.config/dots-private/gitconfig
 
@@ -61,9 +61,6 @@
 	path = ~/.gitconfig-os
 
 # Per-directory identities last, so they win over the platform credential helpers above
-[includeIf "gitdir:~/Developer/riotbyte/"]
-	path = ~/.gitconfig-riotbyte
-
 [includeIf "gitdir:~/Developer/mokkenstorm-dev/"]
 	path = ~/.gitconfig-personal
 

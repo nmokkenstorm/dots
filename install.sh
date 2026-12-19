@@ -170,7 +170,6 @@ elif grep -q '^color_theme' ~/.config/btop/btop.conf; then
 else
   printf '\ncolor_theme = "%s/.config/btop/themes/rose-pine.theme"\n' "$HOME" >> ~/.config/btop/btop.conf
 fi
-ln -sf "$root/.gitconfig-riotbyte" ~/.gitconfig-riotbyte
 ln -sf "$root/.gitconfig-personal" ~/.gitconfig-personal
 ln -sf "$root/.claude/statusline.sh" ~/.claude/statusline.sh
 ln -sf "$root/.gemini/config/hooks.json" ~/.gemini/config/hooks.json
