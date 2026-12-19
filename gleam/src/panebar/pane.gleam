@@ -39,7 +39,7 @@ pub type PathData {
   )
 }
 
-/// Extract a normalized workspace space name (e.g. `dpg`, `mokkenstorm_dev`, `riotbyte`,
+/// Extract a normalized workspace space name (e.g. `acme`, `mokkenstorm_dev`,
 /// `personal`) from `<home>/Developer/<space>/...`, or "" if outside Developer.
 pub fn space_from_path(path: String, home: String) -> String {
   let dev_prefix = home <> "/Developer/"

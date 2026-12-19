@@ -23,16 +23,22 @@ pub fn shorten_path_test() {
 }
 
 pub fn space_from_path_test() {
-  assert pane.space_from_path("/Users/niels/Developer/dpg/ai-gateway", "/Users/niels")
-    == "dpg"
+  assert pane.space_from_path("/Users/niels/Developer/acme/api", "/Users/niels")
+    == "acme"
   assert pane.space_from_path(
       "/Users/niels/Developer/mokkenstorm-dev/reeds",
       "/Users/niels",
     )
     == "mokkenstorm_dev"
-  assert pane.space_from_path("/Users/niels/Developer/riotbyte/wupdup", "/Users/niels")
-    == "riotbyte"
-  assert pane.space_from_path("/Users/niels/Developer/personal/dots", "/Users/niels")
+  assert pane.space_from_path(
+      "/Users/niels/Developer/globex/web",
+      "/Users/niels",
+    )
+    == "globex"
+  assert pane.space_from_path(
+      "/Users/niels/Developer/personal/dots",
+      "/Users/niels",
+    )
     == "personal"
   assert pane.space_from_path("/Users/niels", "/Users/niels") == ""
 }

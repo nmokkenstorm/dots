@@ -22,13 +22,13 @@ def pr(author, decision="REVIEW_REQUIRED", requested=(), draft=False):
 class BarPr(unittest.TestCase):
     def test_counts_open_approved_and_requested_from_me(self):
         prs = [pr("me", "APPROVED"), pr("other", requested=("me",)), pr("other"), pr("me", draft=True)]
-        out = run("bar-pr", ["ai-gateway", "me"], prs)
-        self.assertIn("#[fg=#c4a7e7]ai-gateway #[fg=#ebbcba]3 open", out)
+        out = run("bar-pr", ["api", "me"], prs)
+        self.assertIn("#[fg=#c4a7e7]api #[fg=#ebbcba]3 open", out)
         self.assertIn("#[fg=#9ccfd8]1 approved", out)
         self.assertIn("#[fg=#f6c177]1 for you", out)
 
     def test_zero_counts_are_omitted(self):
-        out = run("bar-pr", ["ai-gateway", "me"], [pr("me")])
+        out = run("bar-pr", ["api", "me"], [pr("me")])
         self.assertIn("1 open", out)
         self.assertNotIn("approved", out)
         self.assertNotIn("for you", out)
@@ -36,20 +36,20 @@ class BarPr(unittest.TestCase):
         self.assertNotIn("#[fg=#9ccfd8]", out)
 
     def test_my_own_pr_requesting_me_does_not_count(self):
-        out = run("bar-pr", ["ai-gateway", "me"], [pr("me", requested=("me",))])
+        out = run("bar-pr", ["api", "me"], [pr("me", requested=("me",))])
         self.assertNotIn("for you", out)
 
     def test_empty_repo_renders_nothing(self):
-        self.assertEqual(run("bar-pr", ["ai-gateway", "me"], []), "")
+        self.assertEqual(run("bar-pr", ["api", "me"], []), "")
 
     def test_parse_entries_supports_grouped_and_ungrouped_lines(self):
-        raw = "# comment\nDPG/ai-gateway acct1\ndpg DPG/cicd acct1\nriotbyte org/app acct2\n"
+        raw = "# comment\nAcme/api acct1\nacme Acme/infra acct1\nglobex org/app acct2\n"
         out = subprocess.run([str(BIN / "bar-pr"), "parse"], input=raw,
                              capture_output=True, text=True, check=True).stdout
         self.assertEqual(out.splitlines(), [
-            "ai-gateway\tDPG/ai-gateway\tacct1",
-            "dpg\tDPG/cicd\tacct1",
-            "riotbyte\torg/app\tacct2",
+            "api\tAcme/api\tacct1",
+            "acme\tAcme/infra\tacct1",
+            "globex\torg/app\tacct2",
         ])
 
 

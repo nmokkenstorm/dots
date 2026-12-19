@@ -26,12 +26,11 @@ pub fn collaborate_same_repo_test() {
 }
 
 pub fn collaborate_two_repos_test() {
-  assert window.collaborate(["cicd-toolkit", "wupdup"]) == "cicd-toolkit+wupdup"
+  assert window.collaborate(["infra", "web"]) == "infra+web"
 }
 
 pub fn collaborate_many_repos_test() {
-  assert window.collaborate(["dots", "reeds", "wupdup", "teal"])
-    == "dots+reeds+2"
+  assert window.collaborate(["dots", "reeds", "web", "teal"]) == "dots+reeds+2"
 }
 
 pub fn ssh_host_from_title_test() {
@@ -44,8 +43,8 @@ pub fn ssh_host_from_title_test() {
 
 pub fn diff_window_args_renames_and_respects_manual_override_test() {
   let panes = [
-    mk_pane("@1", "claude", True, "", "cicd-toolkit", "macbook", "claude"),
-    mk_pane("@1", "claude", True, "", "wupdup", "macbook", "claude"),
+    mk_pane("@1", "claude", True, "", "infra", "macbook", "claude"),
+    mk_pane("@1", "claude", True, "", "web", "macbook", "claude"),
     // User manually renamed @2 to "deploy" (auto_rename=False, pb_auto_name="dots")
     mk_pane("@2", "deploy", False, "dots", "dots", "macbook", "zsh"),
     // @3 was previously auto-named "dots" and now has a second repo
@@ -59,14 +58,14 @@ pub fn diff_window_args_renames_and_respects_manual_override_test() {
       "rename-window",
       "-t",
       "@1",
-      "cicd-toolkit+wupdup",
+      "infra+web",
       ";",
       "set-option",
       "-wq",
       "-t",
       "@1",
       "@pb_auto_name",
-      "cicd-toolkit+wupdup",
+      "infra+web",
       ";",
       "rename-window",
       "-t",
