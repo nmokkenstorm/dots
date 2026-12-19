@@ -8,7 +8,7 @@
 -- Chat/agentic work stays in claudecode.nvim (see init.lua).
 --
 -- Connection is env-configurable so this file needs no editing per machine:
---   MINUET_HOST   tailscale host / ip of the spark  (default: dgx-riotbyte)
+--   MINUET_HOST   tailscale host / ip of the spark  (required; unset keeps minuet off)
 --   MINUET_PORT   serving port                       (default: 8080, llama.cpp)
 --   MINUET_MODEL  served model id                    (default: qwen-coder-32b)
 --
@@ -18,7 +18,7 @@
 -- 15s and toggles inline completion off while the server is down or its model
 -- is unloaded/crashed (non-200), back on once it reports healthy again.
 
-local host = vim.env.MINUET_HOST or 'dgx-riotbyte'
+local host = vim.env.MINUET_HOST or ''
 local port = vim.env.MINUET_PORT or '8080'
 local model = vim.env.MINUET_MODEL or 'qwen-coder-32b'
 local base_url = ('http://%s:%s'):format(host, port)
@@ -28,6 +28,7 @@ return {
     'milanglacier/minuet-ai.nvim',
     dependencies = { 'nvim-lua/plenary.nvim' },
     event = 'InsertEnter',
+    cond = host ~= '',
     config = function()
       require('minuet').setup {
         provider = 'openai_fim_compatible',
