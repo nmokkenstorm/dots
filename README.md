@@ -1,11 +1,10 @@
 # dots
 
-Personal dotfiles: zsh, git, tmux, alacritty, nvim, starship, btop, and a few
-homegrown tools in `bin/`.
+Personal dotfiles for zsh, git, tmux, alacritty, nvim, starship, and btop, plus
+a few homegrown tools in `bin/`.
 
-Canonical repo and CI (Spindle, `.tangled/workflows/test.yml`) live on
-[Tangled](https://tangled.org/@mokkenstorm.dev/dots); GitHub is a mirror that
-follows `main`.
+The canonical repo and Spindle CI (`.tangled/workflows/test.yml`) live on
+[Tangled](https://tangled.org/@mokkenstorm.dev/dots). GitHub mirrors `main`.
 
 ## Install
 
@@ -13,20 +12,19 @@ follows `main`.
 ./install.sh
 ```
 
-Installs brew deps, oh-my-zsh, TPM, clones alacritty themes, and symlinks
-configs into place, including `bin/` tools into `~/.local/bin`. Idempotent;
-rerun after adding a tool or config.
+The script installs brew deps, oh-my-zsh, and TPM, clones alacritty themes, and
+symlinks configs into place, including `bin/` tools into `~/.local/bin`. It is
+idempotent, so rerun it after adding a tool or config.
 
 ## Docs
 
-Longer docs live in [`docs/`](docs/), one page per tool or topic. This README
-holds the install step and the index below and should stay that short: document
-a new tool on its own page in `docs/` and give it one line here instead of
-appending a section.
+Longer docs live in [`docs/`](docs/), one page per tool or topic. Keep this
+README limited to the install step and the index below: put new tools on their
+own page in `docs/` and add one line here instead of appending a section.
 
 - [Neovim worktree picker](docs/nvim-worktree-picker.md): `<leader>gw` worktree
-  and branch picker with dirty state, divergence and CI status
-- [tmux status bar](docs/tmux-bar.md): `bar`, `statmon` and `throb`
+  and branch picker with dirty state, divergence, and CI status
+- [tmux status bar](docs/tmux-bar.md): `bar`, `statmon`, and `throb`
 - [researchmon](docs/researchmon.md): tracked Codex research threads in the bar
 - [train](docs/train.md): merge/release trains, the curses watcher, and
   `glab-merge`
