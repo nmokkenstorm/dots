@@ -20,6 +20,18 @@ def make_fake_tmux(tmp_path: Path) -> Path:
     return log
 
 
+def clean_path(prefix: Path | None = None) -> str:
+    """Drop mise shims so overriding HOME does not trip untrusted parent mise configs."""
+    entries = [
+        p
+        for p in os.environ.get("PATH", "").split(os.pathsep)
+        if p and not p.rstrip("/").endswith("/mise/shims")
+    ]
+    if prefix is not None:
+        entries.insert(0, str(prefix))
+    return os.pathsep.join(entries)
+
+
 class UsageTests(unittest.TestCase):
     def test_claude_work_records_daily_spend_and_sets_pane_usage(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -27,7 +39,7 @@ class UsageTests(unittest.TestCase):
             state = tmp_path / "state"
             log = make_fake_tmux(tmp_path)
             env = {
-                "PATH": f"{tmp_path}:{os.environ['PATH']}",
+                "PATH": clean_path(tmp_path),
                 "HOME": str(tmp_path),
                 "USAGE_STATE_DIR": str(state),
                 "BAR_HOME": str(tmp_path / "bar"),
@@ -44,8 +56,22 @@ class UsageTests(unittest.TestCase):
                 "context_window": {"used_percentage": 82.0},
                 "cost": {"total_cost_usd": 2.50},
             })
-            subprocess.run([str(BIN / "usage-report"), "claude"], input=p1, env=env, text=True, check=True)
-            subprocess.run([str(BIN / "usage-report"), "claude"], input=p2, env=env, text=True, check=True)
+            subprocess.run(
+                [str(BIN / "usage-report"), "claude"],
+                input=p1,
+                env=env,
+                cwd=tmp_path,
+                text=True,
+                check=True,
+            )
+            subprocess.run(
+                [str(BIN / "usage-report"), "claude"],
+                input=p2,
+                env=env,
+                cwd=tmp_path,
+                text=True,
+                check=True,
+            )
 
             lines = log.read_text().strip().splitlines()
             self.assertIn("@pb_usage #[fg=#9ccfd8]47%#[default] #[fg=#908caa]$1.25#[default]", lines[0])
@@ -55,6 +81,7 @@ class UsageTests(unittest.TestCase):
             work_out = subprocess.run(
                 [str(BIN / "bar-usage"), "summarise-work", today],
                 env=env,
+                cwd=tmp_path,
                 capture_output=True,
                 text=True,
                 check=True,
@@ -67,7 +94,8 @@ class UsageTests(unittest.TestCase):
             state = tmp_path / "state"
             make_fake_tmux(tmp_path)
             env = {
-                "PATH": f"{tmp_path}:{os.environ['PATH']}",
+                "PATH": clean_path(tmp_path),
+                "HOME": str(tmp_path),
                 "USAGE_STATE_DIR": str(state),
                 "CLAUDE_CONFIG_DIR": "/Users/niels/.claude-personal",
                 "TMUX_PANE": "%12",
@@ -77,20 +105,29 @@ class UsageTests(unittest.TestCase):
                 "context_window": {"used_percentage": 93},
                 "cost": {"total_cost_usd": 4.0},
             })
-            subprocess.run([str(BIN / "usage-report"), "claude"], input=payload, env=env, text=True, check=True)
+            subprocess.run(
+                [str(BIN / "usage-report"), "claude"],
+                input=payload,
+                env=env,
+                cwd=tmp_path,
+                text=True,
+                check=True,
+            )
             today = datetime.date.today().isoformat()
             self.assertFalse((state / f"claude-work-{today}").exists())
 
     def test_summarise_personal_5h_and_7d(self):
         with tempfile.TemporaryDirectory() as tmp:
-            cache = Path(tmp) / "personal.json"
+            tmp_path = Path(tmp)
+            cache = tmp_path / "personal.json"
             cache.write_text(json.dumps({
                 "five_hour": {"utilization": 18.7},
                 "seven_day": {"utilization": 74.2},
             }))
             out = subprocess.run(
                 [str(BIN / "bar-usage"), "summarise-personal", str(cache)],
-                env={"PATH": os.environ["PATH"], "HOME": tmp, "BAR_HOME": str(Path(tmp) / "bar")},
+                env={"PATH": clean_path(), "HOME": tmp, "BAR_HOME": str(tmp_path / "bar")},
+                cwd=tmp_path,
                 capture_output=True,
                 text=True,
                 check=True,
@@ -106,7 +143,8 @@ class UsageTests(unittest.TestCase):
             state = tmp_path / "state"
             log = make_fake_tmux(tmp_path)
             env = {
-                "PATH": f"{tmp_path}:{os.environ['PATH']}",
+                "PATH": clean_path(tmp_path),
+                "HOME": str(tmp_path),
                 "USAGE_STATE_DIR": str(state),
                 "TMUX_PANE": "%15",
             }
@@ -124,6 +162,7 @@ class UsageTests(unittest.TestCase):
                 [str(BIN / "agy-title")],
                 input=payload,
                 env=env,
+                cwd=tmp_path,
                 capture_output=True,
                 text=True,
                 check=True,
@@ -133,7 +172,8 @@ class UsageTests(unittest.TestCase):
 
             agy_out = subprocess.run(
                 [str(BIN / "bar-usage"), "summarise-agy", str(state / "agy-quota.json")],
-                env={"PATH": os.environ["PATH"], "HOME": str(tmp_path), "BAR_HOME": str(tmp_path / "bar")},
+                env={"PATH": clean_path(), "HOME": str(tmp_path), "BAR_HOME": str(tmp_path / "bar")},
+                cwd=tmp_path,
                 capture_output=True,
                 text=True,
                 check=True,
