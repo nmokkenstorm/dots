@@ -11,7 +11,7 @@ dependencies:
     - jq
     - gnugrep
     - coreutils
-    - gleam
+    - cacert
     - erlang
 
 steps:
@@ -21,8 +21,11 @@ steps:
   - name: run test suite
     command: python3 -m unittest discover -s tests -v
 
+  - name: install pinned gleam
+    command: bash scripts/install-gleam.sh /tmp/gleam
+
   - name: check gleam formatting
-    command: cd gleam && gleam format --check src test
+    command: cd gleam && /tmp/gleam/gleam format --check src test
 
   - name: run gleam tests
-    command: cd gleam && gleam test
+    command: cd gleam && /tmp/gleam/gleam test
