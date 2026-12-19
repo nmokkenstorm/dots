@@ -18,13 +18,21 @@ pub fn parse_porcelain_v2(output: String) -> GitStatus {
   let acc =
     output
     |> string.split("\n")
-    |> list.fold(Acc(oid: "", head: "", dirty: False, ahead: 0, behind: 0), step)
+    |> list.fold(
+      Acc(oid: "", head: "", dirty: False, ahead: 0, behind: 0),
+      step,
+    )
 
   let branch = case acc.head {
     "(detached)" | "" -> string.slice(acc.oid, 0, 7)
     name -> name
   }
-  GitStatus(branch: branch, dirty: acc.dirty, ahead: acc.ahead, behind: acc.behind)
+  GitStatus(
+    branch: branch,
+    dirty: acc.dirty,
+    ahead: acc.ahead,
+    behind: acc.behind,
+  )
 }
 
 fn step(acc: Acc, line: String) -> Acc {

@@ -85,8 +85,12 @@ pub fn contrast_text(color: String) -> String {
     }
     None ->
       case string.lowercase(color) {
-        "white" | "yellow" | "cyan" | "green" | "brightwhite" | "brightyellow" ->
-          dark_text
+        "white"
+        | "yellow"
+        | "cyan"
+        | "green"
+        | "brightwhite"
+        | "brightyellow" -> dark_text
         _ -> light_text
       }
   }
@@ -221,7 +225,11 @@ fn walk_up(dir: String, stop_at: String) -> List(String) {
   |> list.reverse
 }
 
-fn do_walk_up(current: String, stop_at: String, acc: List(String)) -> List(String) {
+fn do_walk_up(
+  current: String,
+  stop_at: String,
+  acc: List(String),
+) -> List(String) {
   let next_acc = [current, ..acc]
   case current == stop_at || current == "/" || current == "" {
     True -> next_acc
@@ -263,7 +271,10 @@ pub fn parent_dir(path: String) -> Option(String) {
   }
 }
 
-fn dedupe_preserve_order(items: List(String), seen: List(String)) -> List(String) {
+fn dedupe_preserve_order(
+  items: List(String),
+  seen: List(String),
+) -> List(String) {
   case items {
     [] -> []
     [first, ..rest] ->

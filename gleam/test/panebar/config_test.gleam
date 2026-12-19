@@ -10,7 +10,11 @@ pub fn parse_conf_test() {
     "
   let parsed = config.parse_conf(raw, config.default_color)
   assert parsed
-    == ProjectConfig(color: "#f6c177", text: config.dark_text, prefix: "API ##1")
+    == ProjectConfig(
+      color: "#f6c177",
+      text: config.dark_text,
+      prefix: "API ##1",
+    )
 }
 
 pub fn parse_conf_dark_bg_gets_light_text_test() {

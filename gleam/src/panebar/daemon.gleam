@@ -16,7 +16,8 @@ import simplifile
 
 const interval_ms = 2500
 
-const list_format = "#{pane_id}\t#{window_id}\t#{window_name}\t#{automatic-rename}\t#{@pb_auto_name}\t#{pane_title}\t#{host}\t#{pane_current_path}\t#{pane_current_command}\t#{@pb_color}\t#{@pb_text}\t#{@pb_prefix}\t#{@pb_git}\t#{@pb_dir}\t#{@pb_cmd}\t#{@pb_pr}\t#{@pb_usage}"
+const list_format =
+  "#{pane_id}\t#{window_id}\t#{window_name}\t#{automatic-rename}\t#{@pb_auto_name}\t#{pane_title}\t#{host}\t#{pane_current_path}\t#{pane_current_command}\t#{@pb_color}\t#{@pb_text}\t#{@pb_prefix}\t#{@pb_git}\t#{@pb_dir}\t#{@pb_cmd}\t#{@pb_pr}\t#{@pb_usage}"
 
 pub fn state_dir() -> String {
   let base = case envoy.get("XDG_STATE_HOME") {
@@ -117,7 +118,9 @@ fn loop() -> Nil {
 }
 
 fn read_default_color() -> String {
-  case sys.run_output("tmux", ["show-option", "-gqv", "@panebar_default_color"]) {
+  case
+    sys.run_output("tmux", ["show-option", "-gqv", "@panebar_default_color"])
+  {
     Ok(raw) ->
       case config.validate_color(raw) {
         Some(c) -> c
@@ -127,7 +130,10 @@ fn read_default_color() -> String {
   }
 }
 
-fn read_pr_by_space(paths: List(String), home: String) -> dict.Dict(String, String) {
+fn read_pr_by_space(
+  paths: List(String),
+  home: String,
+) -> dict.Dict(String, String) {
   let spaces =
     paths
     |> list.map(fn(p) { pane.space_from_path(p, home) })

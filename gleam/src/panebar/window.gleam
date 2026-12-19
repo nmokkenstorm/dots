@@ -116,7 +116,10 @@ pub fn diff_window_args(panes: List(WindowPane)) -> List(String) {
         Ok([first, ..] as group) -> {
           let managed =
             first.auto_rename
-            || { first.pb_auto_name != "" && first.window_name == first.pb_auto_name }
+            || {
+              first.pb_auto_name != ""
+              && first.window_name == first.pb_auto_name
+            }
           case managed {
             False -> []
             True -> {
@@ -129,7 +132,14 @@ pub fn diff_window_args(panes: List(WindowPane)) -> List(String) {
                   case first.pb_auto_name == desired || desired == "" {
                     True -> []
                     False -> [
-                      ["set-option", "-wq", "-t", win_id, "@pb_auto_name", desired],
+                      [
+                        "set-option",
+                        "-wq",
+                        "-t",
+                        win_id,
+                        "@pb_auto_name",
+                        desired,
+                      ],
                     ]
                   }
                 False -> [
@@ -162,7 +172,10 @@ fn unwrap_str(res: Result(String, a)) -> String {
   }
 }
 
-fn dedupe_preserve_order(items: List(String), seen: List(String)) -> List(String) {
+fn dedupe_preserve_order(
+  items: List(String),
+  seen: List(String),
+) -> List(String) {
   case items {
     [] -> []
     [first, ..rest] ->

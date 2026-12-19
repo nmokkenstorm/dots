@@ -11,6 +11,8 @@ dependencies:
     - jq
     - gnugrep
     - coreutils
+    - gleam
+    - erlang
 
 steps:
   - name: check bash syntax
@@ -18,3 +20,9 @@ steps:
 
   - name: run test suite
     command: python3 -m unittest discover -s tests -v
+
+  - name: check gleam formatting
+    command: cd gleam && gleam format --check src test
+
+  - name: run gleam tests
+    command: cd gleam && gleam test
