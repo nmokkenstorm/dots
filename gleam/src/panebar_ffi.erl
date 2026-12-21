@@ -1,7 +1,5 @@
 -module(panebar_ffi).
--export([halt/1, hold_lock/1, probe_lock/1, parallel_map/2]).
-
-halt(Status) -> erlang:halt(Status).
+-export([hold_lock/1, probe_lock/1, parallel_map/2]).
 
 reason(Reason) -> unicode:characters_to_binary(io_lib:format("~p", [Reason])).
 

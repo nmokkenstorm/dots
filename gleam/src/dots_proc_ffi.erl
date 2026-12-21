@@ -1,7 +1,69 @@
 -module(dots_proc_ffi).
--export([run/2, run_output/2, run_status/2, pid/0]).
+-export([
+    run/2,
+    run_output/2,
+    run_status/2,
+    pid/0,
+    halt/1,
+    read_stdin/0,
+    today_iso/0,
+    atomic_write/2,
+    format_fixed/2,
+    extract_json_object/2
+]).
 
 pid() -> unicode:characters_to_binary(os:getpid()).
+
+halt(Status) -> erlang:halt(Status).
+
+read_stdin() -> read_stdin_acc([]).
+
+read_stdin_acc(Acc) ->
+    case io:get_chars(standard_io, "", 8192) of
+        eof -> unicode:characters_to_binary(lists:reverse(Acc));
+        {error, _} -> unicode:characters_to_binary(lists:reverse(Acc));
+        Chunk -> read_stdin_acc([Chunk | Acc])
+    end.
+
+today_iso() ->
+    {{Y, M, D}, _} = calendar:local_time(),
+    unicode:characters_to_binary(io_lib:format("~4..0B-~2..0B-~2..0B", [Y, M, D])).
+
+atomic_write(PathBin, ContentBin) ->
+    Path = unicode:characters_to_list(PathBin),
+    ok = filelib:ensure_dir(Path),
+    Nonce = os:getpid() ++ "." ++ integer_to_list(erlang:unique_integer([positive])),
+    Tmp = Path ++ "." ++ Nonce ++ ".tmp",
+    case file:write_file(Tmp, ContentBin) of
+        ok ->
+            case file:rename(Tmp, Path) of
+                ok -> {ok, nil};
+                {error, Reason} ->
+                    _ = file:delete(Tmp),
+                    {error, unicode:characters_to_binary(io_lib:format("~p", [Reason]))}
+            end;
+        {error, Reason} ->
+            _ = file:delete(Tmp),
+            {error, unicode:characters_to_binary(io_lib:format("~p", [Reason]))}
+    end.
+
+format_fixed(Value, Decimals) ->
+    Fmt = "~." ++ integer_to_list(Decimals) ++ "f",
+    unicode:characters_to_binary(io_lib:format(Fmt, [float(Value)])).
+
+extract_json_object(RawBin, KeyBin) ->
+    try
+        case json:decode(RawBin) of
+            Map when is_map(Map) ->
+                case maps:get(KeyBin, Map, undefined) of
+                    Sub when is_map(Sub), map_size(Sub) > 0 ->
+                        {ok, iolist_to_binary(json:encode(Sub))};
+                    _ -> {error, nil}
+                end;
+            _ -> {error, nil}
+        end
+    catch _:_ -> {error, nil}
+    end.
 
 %% Run an executable on PATH (with Homebrew fallback), merging stderr into stdout.
 %% Returns {ExitStatus, Output} (-1 on missing binary or timeout).

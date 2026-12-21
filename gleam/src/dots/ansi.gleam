@@ -240,6 +240,21 @@ fn color_code(prefix: String, color: Color) -> List(String) {
   }
 }
 
+pub fn hex(color: Color) -> String {
+  case color {
+    Default -> "default"
+    Text -> "#e0def4"
+    Subtle -> "#908caa"
+    Muted -> "#6e6a86"
+    Foam -> "#9ccfd8"
+    Gold -> "#f6c177"
+    Iris -> "#c4a7e7"
+    Pine -> "#31748f"
+    Love -> "#eb6f92"
+    Surface -> "#26233a"
+  }
+}
+
 fn rgb(color: Color) -> Option(String) {
   case color {
     Default -> None

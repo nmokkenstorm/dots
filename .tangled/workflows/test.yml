@@ -18,9 +18,6 @@ steps:
   - name: check bash syntax
     command: bash scripts/check-bash-syntax.sh
 
-  - name: run test suite
-    command: python3 -m unittest discover -s tests -v
-
   - name: install pinned gleam
     command: bash scripts/install-gleam.sh /tmp/gleam
 
@@ -29,3 +26,9 @@ steps:
 
   - name: run gleam tests
     command: cd gleam && /tmp/gleam/gleam test
+
+  - name: export gleam shipment
+    command: cd gleam && /tmp/gleam/gleam export erlang-shipment
+
+  - name: run test suite
+    command: python3 -m unittest discover -s tests -v

@@ -4,8 +4,9 @@ import dots/proc
 
 pub type Lock
 
-@external(erlang, "panebar_ffi", "halt")
-pub fn halt(status: Int) -> Nil
+pub fn halt(status: Int) -> Nil {
+  proc.halt(status)
+}
 
 pub fn run_output(
   executable: String,
