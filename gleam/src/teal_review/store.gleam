@@ -153,14 +153,17 @@ pub fn carry_out(
     [] -> Nil
     names -> remember("deny", names)
   }
-  let _ = remove_rows(state_dir, done)
+  let queue_err = case remove_rows(state_dir, done) {
+    Ok(_) -> ""
+    Error(err) -> ", failed to update queue (" <> err <> ")"
+  }
   let verb = case decision.publish {
     [] -> "rejected"
     _ -> "approved"
   }
   let base = verb <> " " <> int.to_string(list.length(done))
   case failed {
-    [] -> base
+    [] -> base <> queue_err
     [#(_, reason), ..] ->
       base
       <> ", "
@@ -168,6 +171,7 @@ pub fn carry_out(
       <> " failed to publish ("
       <> reason
       <> ")"
+      <> queue_err
   }
 }
 

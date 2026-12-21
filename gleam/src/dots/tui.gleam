@@ -21,9 +21,6 @@ pub fn size() -> Size {
   Size(columns, rows)
 }
 
-@external(erlang, "dots_tui_ffi", "now_hms")
-pub fn now_hms() -> String
-
 @external(erlang, "dots_tui_ffi", "sleep_ms")
 pub fn sleep_ms(ms: Int) -> Nil
 

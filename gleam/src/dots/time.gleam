@@ -13,3 +13,9 @@ pub fn now_local() -> #(Int, Int, Int, Int, Int, Int, Int)
 
 @external(erlang, "dots_time_ffi", "format_hms_ms")
 pub fn format_hms_ms(ms: Int) -> String
+
+@external(erlang, "dots_time_ffi", "today_iso")
+pub fn today_iso() -> String
+
+@external(erlang, "dots_time_ffi", "now_hms")
+pub fn now_hms() -> String

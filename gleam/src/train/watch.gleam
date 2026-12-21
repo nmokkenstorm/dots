@@ -32,25 +32,8 @@ pub type WhisperFeed {
   )
 }
 
-type WhisperHandle =
-  reeds.WhisperStore
-
 type Badge =
   #(String, String)
-
-fn format_hms_ms(ms: Int) -> String {
-  time.format_hms_ms(ms)
-}
-
-fn start_whispers(prefix: String, interval_ms: Int) -> WhisperHandle {
-  reeds.start_whispers(prefix, interval_ms)
-}
-
-fn raw_whispers_snapshot(
-  handle: WhisperHandle,
-) -> #(String, List(#(Int, String, String, String))) {
-  reeds.whispers_snapshot(handle)
-}
 
 pub fn run(
   fixed_id: Option(String),
@@ -60,7 +43,9 @@ pub fn run(
   let color = ansi.color_mode()
   tui.with_raw(fn() {
     let poller =
-      option.map(whispers_prefix, fn(p) { #(p, start_whispers(p, interval_ms)) })
+      option.map(whispers_prefix, fn(p) {
+        #(p, reeds.start_whispers(p, interval_ms))
+      })
     loop(fixed_id, interval_ms, color, poller, dict.new(), None, "")
   })
 }
@@ -69,7 +54,7 @@ fn loop(
   fixed_id: Option(String),
   interval_ms: Int,
   color: ColorMode,
-  poller: Option(#(String, WhisperHandle)),
+  poller: Option(#(String, reeds.WhisperStore)),
   prev: Dict(String, Bool),
   selected: Option(Badge),
   last_frame: String,
@@ -95,7 +80,7 @@ fn loop(
       selected,
       list.length(waiting),
       interval_ms,
-      tui.now_hms(),
+      time.now_hms(),
       feed,
       tui.size(),
       color,
@@ -244,9 +229,9 @@ fn collect_waiting(views: List(View)) -> List(#(String, Step)) {
   |> list.take(9)
 }
 
-fn snapshot_feed(pair: #(String, WhisperHandle)) -> WhisperFeed {
+fn snapshot_feed(pair: #(String, reeds.WhisperStore)) -> WhisperFeed {
   let #(prefix, handle) = pair
-  let #(state, raw_rows) = raw_whispers_snapshot(handle)
+  let #(state, raw_rows) = reeds.whispers_snapshot(handle)
   let rows = list.map(raw_rows, fn(r) { WhisperRow(r.0, r.1, r.2, r.3) })
   WhisperFeed(prefix: prefix, cursor: 0, state: state, rows: rows)
 }
@@ -565,7 +550,7 @@ fn whisper_pane(feed: WhisperFeed, width: Int, height: Int) -> List(Line) {
   }
   let lines =
     list.map(visible, fn(row) {
-      let stamp = format_hms_ms(row.ts_ms)
+      let stamp = time.format_hms_ms(row.ts_ms)
       let kind_color = case row.kind {
         "done" -> Pine
         "needs-user" -> Foam

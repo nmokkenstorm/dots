@@ -42,14 +42,6 @@ pub fn parallel_map(items: List(a), fun: fn(a) -> b) -> List(b)
 @external(erlang, "dots_proc_ffi", "mtime")
 pub fn mtime(path: String) -> Result(Int, Nil)
 
-@external(erlang, "dots_proc_ffi", "reeds_pub")
-pub fn reeds_pub(
-  topic: String,
-  body: String,
-  kind: String,
-  sender: String,
-) -> Nil
-
 @external(erlang, "dots_proc_ffi", "json_update_list")
 pub fn json_update_list(
   raw_json: String,
@@ -77,9 +69,6 @@ pub fn read_stdin() -> String
 
 @external(erlang, "dots_proc_ffi", "write_stdout")
 pub fn write_stdout(text: String) -> Nil
-
-@external(erlang, "dots_proc_ffi", "today_iso")
-pub fn today_iso() -> String
 
 @external(erlang, "dots_proc_ffi", "atomic_write")
 pub fn atomic_write(path: String, content: String) -> Result(Nil, String)

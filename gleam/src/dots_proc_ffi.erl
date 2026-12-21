@@ -11,12 +11,10 @@
     probe_lock/1,
     parallel_map/2,
     mtime/1,
-    reeds_pub/4,
     pid/0,
     halt/1,
     read_stdin/0,
     write_stdout/1,
-    today_iso/0,
     atomic_write/2,
     format_fixed/2,
     extract_json_object/2,
@@ -44,10 +42,6 @@ write_stdout(Bin) ->
     _ = io:setopts(standard_io, [{encoding, unicode}]),
     io:put_chars(standard_io, Bin),
     nil.
-
-today_iso() ->
-    {{Y, M, D}, _} = calendar:local_time(),
-    unicode:characters_to_binary(io_lib:format("~4..0B-~2..0B-~2..0B", [Y, M, D])).
 
 atomic_write(PathBin, ContentBin) ->
     Path = unicode:characters_to_list(PathBin),
@@ -158,13 +152,22 @@ flush_port(Port) ->
 fmt_err(Reason) ->
     unicode:characters_to_binary(io_lib:format("~p", [Reason])).
 
-%% Spawn a GUI/detached command without waiting for it to exit.
+%% Spawn a GUI/detached command in its own Erlang process so the caller never leaks a port or mailbox data.
 spawn_detached(Name, Args) ->
     case find_bin(unicode:characters_to_list(Name)) of
         false -> {error, <<"not found">>};
         Path ->
-            _ = open_port({spawn_executable, Path}, [{args, Args}]),
+            _ = spawn(fun() ->
+                Port = open_port({spawn_executable, Path}, [{args, Args}, exit_status, stderr_to_stdout, binary]),
+                drain_until_exit(Port)
+            end),
             {ok, nil}
+    end.
+
+drain_until_exit(Port) ->
+    receive
+        {Port, {data, _}} -> drain_until_exit(Port);
+        {Port, {exit_status, _}} -> ok
     end.
 
 %% Atomic mkdir lock with retry cap and TOCTOU-safe stale reclaim.
@@ -209,21 +212,6 @@ acquire_lock(LockDir, Attempts) ->
             acquire_lock(LockDir, Attempts + 1);
         {error, Reason} ->
             {error, fmt_err(Reason)}
-    end.
-
-reeds_pub(TopicBin, BodyBin, KindBin, SenderBin) ->
-    case find_bin("reeds") of
-        false -> nil;
-        Path ->
-            Port = open_port(
-                {spawn_executable, Path},
-                [{args, [<<"pub">>, TopicBin, BodyBin, KindBin]},
-                 {env, [{"REEDS_SENDER", unicode:characters_to_list(SenderBin)}]},
-                 exit_status, stderr_to_stdout, binary]
-            ),
-            Deadline = erlang:monotonic_time(millisecond) + 5000,
-            _ = collect(Port, [], Deadline),
-            nil
     end.
 
 %% Update a JSON object's string-list field (e.g. "allow"/"deny" in teal-now config.json), preserving all other keys.
@@ -291,21 +279,39 @@ parallel_map(Items, Fun) ->
     ).
 
 %% A listening unix socket is a single-instance daemon lock: it dies with the process.
+%% Guard the probe-delete-bind sequence with an atomic mkdir lock to avoid TOCTOU races.
 hold_lock(PathBin) ->
+    Path = unicode:characters_to_list(PathBin),
+    InitLock = Path ++ ".init.lock",
+    case filelib:ensure_dir(Path) of
+        ok ->
+            case acquire_lock(InitLock, 0) of
+                ok ->
+                    try
+                        hold_lock_inner(PathBin, Path)
+                    after
+                        _ = file:del_dir(InitLock)
+                    end;
+                {error, Reason} -> {error, Reason}
+            end;
+        {error, Reason} ->
+            {error, fmt_err(Reason)}
+    end.
+
+hold_lock_inner(PathBin, Path) ->
     case connect_unix(PathBin, 500) of
         {ok, Probe} ->
             gen_tcp:close(Probe),
             {error, <<"already running">>};
         {error, _} ->
-            Path = unicode:characters_to_list(PathBin),
             _ = file:delete(Path),
             try
                 case gen_tcp:listen(0, [binary, {active, false}, {ifaddr, {local, Path}}]) of
                     {ok, Sock} -> {ok, Sock};
-                    {error, Reason} -> {error, unicode:characters_to_binary(io_lib:format("~p", [Reason]))}
+                    {error, Reason} -> {error, fmt_err(Reason)}
                 end
             catch _:CatchReason ->
-                {error, unicode:characters_to_binary(io_lib:format("~p", [CatchReason]))}
+                {error, fmt_err(CatchReason)}
             end
     end.
 

@@ -51,15 +51,6 @@ pub fn parallel_map(items: List(a), fun: fn(a) -> b) -> List(b) {
   proc.parallel_map(items, fun)
 }
 
-fn raw_reeds_pub(
-  topic: String,
-  body: String,
-  kind: String,
-  sender: String,
-) -> Nil {
-  reeds.publish(topic, body, kind, sender)
-}
-
 pub fn root_dir() -> String {
   env.state_dir("TRAIN_ROOT", "train")
 }
@@ -280,7 +271,7 @@ fn publish(topic: String, body: String, kind: String) -> Nil {
     Ok(v) if v != "" -> Nil
     _ -> {
       let sender = envoy.get("REEDS_SENDER") |> result.unwrap("train")
-      raw_reeds_pub(topic, body, kind, sender)
+      reeds.publish(topic, body, kind, sender)
     }
   }
 }

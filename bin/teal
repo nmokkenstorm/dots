@@ -13,7 +13,9 @@ run_gleam() {
     echo "teal: not built; run install.sh or (cd gleam && gleam export erlang-shipment)" >&2
     exit 1
   }
-  exec erl -pa "$ship"/*/ebin -noshell -eval 'teal_review:main(), erlang:halt().' -extra "$@"
+  exec erl -pa "$ship"/*/ebin -noshell \
+    -eval 'try teal_review:main(), erlang:halt(0) catch C:R:S -> io:format(standard_error, "teal: ~p:~p~n~p~n", [C, R, S]), erlang:halt(1) end.' \
+    -extra "$@"
 }
 
 usage() {
@@ -25,6 +27,7 @@ usage: teal <command> [args]
   teal run [--dry-run]       run the scrobbler daemon in the foreground
   teal login <handle>        authenticate via ATProto OAuth
   teal review [subcommand]   open review pane (or: list, approve, reject, prefetch, open)
+  teal publish <op> [args]   write ATProto records via OAuth (create|put|delete)
   teal enrich                re-match published plays without MusicBrainz ids
   teal tracklist [args]      split a long YouTube video into track segments
 EOF

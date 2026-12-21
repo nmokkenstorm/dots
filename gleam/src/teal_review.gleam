@@ -53,7 +53,13 @@ pub fn main() -> Nil {
       }
       run_prefetch(rows, False)
     }
-    _ -> run_tui()
+    [] -> run_tui()
+    other -> {
+      io.println_error(
+        "teal: unknown review arguments: " <> string.join(other, " "),
+      )
+      proc.halt(1)
+    }
   }
 }
 

@@ -93,7 +93,8 @@ collect_chunks(ReqId, Status, NormHeaders, Chunks, Size, MaxBodyBytes, Deadline)
 
 flush_http(ReqId) ->
     receive
-        {http, {ReqId, _}} -> flush_http(ReqId)
+        {http, {ReqId, _}} -> flush_http(ReqId);
+        {http, {ReqId, _, _}} -> flush_http(ReqId)
     after 0 ->
         ok
     end.

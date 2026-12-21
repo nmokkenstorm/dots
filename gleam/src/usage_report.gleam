@@ -4,6 +4,7 @@ import argv
 import dots/ansi.{type Color, Foam, Gold, Love, Subtle}
 import dots/env
 import dots/proc
+import dots/time
 import dots/tmux
 import envoy
 import gleam/dynamic/decode
@@ -59,7 +60,7 @@ pub fn record(kind: Kind, raw_input: String) -> Nil {
                     "" -> Nil
                     id -> {
                       let path =
-                        root <> "/claude-work-" <> proc.today_iso() <> "/" <> id
+                        root <> "/claude-work-" <> time.today_iso() <> "/" <> id
                       let _ =
                         proc.atomic_write(
                           path,

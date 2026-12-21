@@ -2,7 +2,31 @@
 -export([publish/4, start_whispers/2, whispers_snapshot/1, parse_whispers_page/1]).
 
 publish(TopicBin, BodyBin, KindBin, SenderBin) ->
-    dots_proc_ffi:reeds_pub(TopicBin, BodyBin, KindBin, SenderBin).
+    case os:find_executable("reeds") of
+        false -> nil;
+        Path ->
+            Port = open_port(
+                {spawn_executable, Path},
+                [
+                    {args, [<<"pub">>, TopicBin, BodyBin, KindBin]},
+                    {env, [{"REEDS_SENDER", unicode:characters_to_list(SenderBin)}]},
+                    exit_status,
+                    stderr_to_stdout,
+                    binary
+                ]
+            ),
+            drain_pub(Port, erlang:monotonic_time(millisecond) + 5000),
+            nil
+    end.
+
+drain_pub(Port, Deadline) ->
+    Remaining = max(0, Deadline - erlang:monotonic_time(millisecond)),
+    receive
+        {Port, {data, _}} -> drain_pub(Port, Deadline);
+        {Port, {exit_status, _}} -> ok
+    after Remaining ->
+        try port_close(Port) catch _:_ -> ok end
+    end.
 
 %% Background reeds whisper poller using dots_http_ffi (no curl fork).
 start_whispers(PrefixBin, IntervalMs) ->
