@@ -1,78 +1,5 @@
 -module(teal_review_ffi).
--export([
-    with_raw/1,
-    next_key/1,
-    write/1,
-    size/0,
-    local_stamp/1,
-    now_local/0,
-    fetch_thumb/7,
-    fetch_thumb_sync/6
-]).
-
-%% Raw keys without curses: OTP 26+ can put a -noshell node's terminal in raw mode.
-%% Always restores cursor and exits alternate screen even if Callback crashes.
-with_raw(Callback) ->
-    ok = shell:start_interactive({noshell, raw}),
-    ok = io:setopts([binary, {encoding, unicode}]),
-    Parent = self(),
-    Reader = spawn_link(fun() -> read_keys(Parent) end),
-    write(<<"\e[?1049h\e[?25l">>),
-    try
-        Callback()
-    after
-        unlink(Reader),
-        exit(Reader, kill),
-        write(<<"\e[?25h\e[?1049l">>)
-    end.
-
-read_keys(Parent) ->
-    case io:get_chars("", 1) of
-        eof -> Parent ! {teal_key, <<"q">>};
-        {error, _} -> Parent ! {teal_key, <<"q">>};
-        Char -> Parent ! {teal_key, unicode:characters_to_binary(Char)}, read_keys(Parent)
-    end.
-
-%% Separate {teal_refresh} tag so background wakes never collide with escape sequences.
-next_key(Timeout) ->
-    receive
-        {teal_refresh} -> <<"refresh">>;
-        {teal_key, <<27>>} -> escape();
-        {teal_key, Char} -> Char
-    after Timeout -> <<>>
-    end.
-
-escape() ->
-    receive
-        {teal_key, <<"[">>} -> csi([]);
-        {teal_key, <<"O">>} -> ss3();
-        {teal_key, _} -> <<>>
-    after 40 -> <<"esc">>
-    end.
-
-csi(Acc) ->
-    receive
-        {teal_key, <<C>>} when C >= 16#20, C =< 16#3F -> csi([C | Acc]);
-        {teal_key, <<"A">>} when Acc =:= [] -> <<"up">>;
-        {teal_key, <<"B">>} when Acc =:= [] -> <<"down">>;
-        {teal_key, <<C>>} when C >= 16#40, C =< 16#7E -> <<>>;
-        {teal_key, _} -> <<>>
-    after 40 -> <<>>
-    end.
-
-ss3() ->
-    receive
-        {teal_key, <<"A">>} -> <<"up">>;
-        {teal_key, <<"B">>} -> <<"down">>;
-        {teal_key, _} -> <<>>
-    after 40 -> <<>>
-    end.
-
-write(Data) -> io:put_chars(standard_io, Data), nil.
-
-size() ->
-    {case io:columns() of {ok, C} -> C; _ -> 80 end,
-     case io:rows() of {ok, R} -> R; _ -> 24 end}.
+-export([local_stamp/1, now_local/0, fetch_thumb/7, fetch_thumb_sync/6]).
 
 local_stamp(Stamp) ->
     try
@@ -115,7 +42,7 @@ do_fetch(Parent, CacheKey, Id, Query, Dir, Cols, Rows, Mode) ->
             case Ready of
                 ok ->
                     copy_key_atomic(Dir, TargetKey, CacheKey, Mode),
-                    notify(Parent),
+                    dots_tui_ffi:wake(Parent),
                     {ok, unicode:characters_to_binary(VideoId)};
                 error -> {error, nil}
             end
@@ -196,6 +123,3 @@ is_id_char(C) when (C >= $A andalso C =< $Z) orelse (C >= $a andalso C =< $z) or
 is_id_char($_) -> true;
 is_id_char($-) -> true;
 is_id_char(_) -> false.
-
-notify(none) -> ok;
-notify(Parent) -> Parent ! {teal_refresh}, ok.

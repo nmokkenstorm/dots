@@ -1,4 +1,5 @@
 import dots/ansi.{NoColor, TrueColor}
+import dots/tui.{Size}
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
@@ -6,7 +7,6 @@ import teal_review/art.{HalfBlock, HalfBlockArt, Kitty, KittyArt, NoArt}
 import teal_review/fixtures
 import teal_review/queue
 import teal_review/render
-import teal_review/term.{Size}
 import teal_review/time.{type LocalTime, LocalTime}
 
 fn now_sample() -> LocalTime {

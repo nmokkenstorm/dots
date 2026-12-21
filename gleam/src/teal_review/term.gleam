@@ -1,27 +1,23 @@
-//// Terminal raw mode, local clock reads, and thumbnail fetch FFI for teal_review.
+//// Local clock reads and thumbnail fetch FFI for teal_review; raw TUI delegates to dots/tui.
 
+import dots/tui.{type Size}
 import gleam/option.{type Option}
 import teal_review/time.{type LocalTime, LocalTime}
 
-pub type Size {
-  Size(columns: Int, rows: Int)
+pub fn with_raw(callback: fn() -> Nil) -> Nil {
+  tui.with_raw(callback)
 }
 
-@external(erlang, "teal_review_ffi", "with_raw")
-pub fn with_raw(callback: fn() -> Nil) -> Nil
+pub fn next_key(timeout_ms: Int) -> String {
+  tui.next_key(timeout_ms)
+}
 
-@external(erlang, "teal_review_ffi", "next_key")
-pub fn next_key(timeout_ms: Int) -> String
-
-@external(erlang, "teal_review_ffi", "write")
-pub fn write(text: String) -> Nil
-
-@external(erlang, "teal_review_ffi", "size")
-fn raw_size() -> #(Int, Int)
+pub fn write(text: String) -> Nil {
+  tui.write(text)
+}
 
 pub fn size() -> Size {
-  let #(columns, rows) = raw_size()
-  Size(columns, rows)
+  tui.size()
 }
 
 @external(erlang, "teal_review_ffi", "local_stamp")

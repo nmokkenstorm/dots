@@ -5,6 +5,7 @@ import dots/ansi.{
   Muted, Pine, Span, Subtle, Surface, Text, dim, display_width, plain,
   render_line, rule, sanitize, span, truncate,
 }
+import dots/tui.{type Size}
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -14,7 +15,6 @@ import teal_review/art.{type Art, type ImageMode, HalfBlockArt, Kitty, KittyArt}
 import teal_review/input
 import teal_review/queue.{type Item, MixHeader, Play}
 import teal_review/row.{type Mix, type Row}
-import teal_review/term.{type Size}
 import teal_review/time.{type LocalTime}
 
 type FrameLayout {
