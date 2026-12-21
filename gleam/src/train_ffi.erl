@@ -149,8 +149,8 @@ run_step(CmdBin) ->
     ensure_pgid_table(),
     Bash = case os:find_executable("bash") of false -> "/bin/bash"; P -> P end,
     {Exe, Args} = case os:find_executable("perl") of
-        false -> {Bash, ["-c", unicode:characters_to_list(CmdBin)]};
-        Perl -> {Perl, ["-e", "setpgrp(0,0); exec @ARGV", Bash, "-c", unicode:characters_to_list(CmdBin)]}
+        false -> {Bash, [<<"-c">>, CmdBin]};
+        Perl -> {Perl, [<<"-e">>, <<"setpgrp(0,0); exec @ARGV">>, unicode:characters_to_binary(Bash), <<"-c">>, CmdBin]}
     end,
     Port = open_port({spawn_executable, Exe}, [{args, Args}, exit_status, stderr_to_stdout, binary]),
     OsPid = case erlang:port_info(Port, os_pid) of
@@ -245,9 +245,7 @@ reeds_pub(TopicBin, BodyBin, KindBin, SenderBin) ->
         Path ->
             Port = open_port(
                 {spawn_executable, Path},
-                [{args, ["pub", unicode:characters_to_list(TopicBin),
-                         unicode:characters_to_list(BodyBin),
-                         unicode:characters_to_list(KindBin)]},
+                [{args, [<<"pub">>, TopicBin, BodyBin, KindBin]},
                  {env, [{"REEDS_SENDER", unicode:characters_to_list(SenderBin)}]},
                  exit_status, stderr_to_stdout, binary]
             ),

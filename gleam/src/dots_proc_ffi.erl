@@ -102,8 +102,7 @@ exec(Name, Args, Opts, TimeoutMs) ->
     case find_bin(unicode:characters_to_list(Name)) of
         false -> {-1, <<>>};
         Path ->
-            Port = open_port({spawn_executable, Path},
-                             [{args, [unicode:characters_to_list(A) || A <- Args]} | Opts]),
+            Port = open_port({spawn_executable, Path}, [{args, Args} | Opts]),
             Deadline = erlang:monotonic_time(millisecond) + TimeoutMs,
             collect(Port, [], Deadline)
     end.
