@@ -79,6 +79,21 @@ fn build_create_record_body(
   record_json: String,
 ) -> Result(String, String)
 
+@external(erlang, "dots_atproto_ffi", "build_put_record_body")
+fn build_put_record_body(
+  did_str: String,
+  collection: String,
+  rkey: String,
+  record_json: String,
+) -> Result(String, String)
+
+@external(erlang, "dots_atproto_ffi", "build_delete_record_body")
+fn build_delete_record_body(
+  did_str: String,
+  collection: String,
+  rkey: String,
+) -> Result(String, String)
+
 /// Interpret an `atproto_core` sans-IO `Effect` on BEAM using OTP httpc + ES256 DPoP.
 pub fn run_effect(eff: Effect(a), dpop_jwk: String) -> a {
   case eff {
@@ -272,13 +287,46 @@ pub fn create_record(
   collection: String,
   record_json: String,
 ) -> Result(String, String) {
+  post_authed(session_path, "com.atproto.repo.createRecord", fn(did_str) {
+    build_create_record_body(did_str, collection, record_json)
+  })
+}
+
+/// Upsert a record via `com.atproto.repo.putRecord`, refreshing once on expired token under a session lock.
+pub fn put_record(
+  session_path: String,
+  collection: String,
+  rkey: String,
+  record_json: String,
+) -> Result(String, String) {
+  post_authed(session_path, "com.atproto.repo.putRecord", fn(did_str) {
+    build_put_record_body(did_str, collection, rkey, record_json)
+  })
+}
+
+/// Delete a record via `com.atproto.repo.deleteRecord`, refreshing once on expired token under a session lock.
+pub fn delete_record(
+  session_path: String,
+  collection: String,
+  rkey: String,
+) -> Result(String, String) {
+  post_authed(session_path, "com.atproto.repo.deleteRecord", fn(did_str) {
+    build_delete_record_body(did_str, collection, rkey)
+  })
+}
+
+fn post_authed(
+  session_path: String,
+  nsid: String,
+  build_body: fn(String) -> Result(String, String),
+) -> Result(String, String) {
   use stored <- result.try(load_session(session_path))
-  case post_create_record(stored, collection, record_json) {
+  case post_xrpc(stored, nsid, build_body) {
     Ok(resp) -> Ok(resp)
     Error(#(False, msg)) -> Error(msg)
     Error(#(True, _)) -> {
       use next_stored <- result.try(refresh_under_lock(session_path, stored))
-      post_create_record(next_stored, collection, record_json)
+      post_xrpc(next_stored, nsid, build_body)
       |> result.map_error(fn(e) { e.1 })
     }
   }
@@ -326,19 +374,18 @@ fn reverse_drop_one(parts: List(String)) -> List(String) {
   }
 }
 
-fn post_create_record(
+fn post_xrpc(
   stored: StoredSession,
-  collection: String,
-  record_json: String,
+  nsid: String,
+  build_body: fn(String) -> Result(String, String),
 ) -> Result(String, #(Bool, String)) {
   let did_str = did.to_string(session.did(stored.session))
   use body_str <- result.try(
-    build_create_record_body(did_str, collection, record_json)
+    build_body(did_str)
     |> result.map_error(fn(e) { #(False, e) }),
   )
   let pds = session.pds(stored.session)
-  let url =
-    xrpc.url(remote.origin_to_string(pds), "com.atproto.repo.createRecord", [])
+  let url = xrpc.url(remote.origin_to_string(pds), nsid, [])
   use req0 <- result.try(
     request.to(url)
     |> result.map_error(fn(_) { #(False, "invalid xrpc url: " <> url) }),

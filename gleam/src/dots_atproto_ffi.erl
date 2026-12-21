@@ -11,6 +11,8 @@
     loopback_close/1,
     write_secret_atomic/2,
     build_create_record_body/3,
+    build_put_record_body/4,
+    build_delete_record_body/3,
     pad32/1
 ]).
 
@@ -242,6 +244,35 @@ build_create_record_body(DidBin, CollectionBin, RecordJsonBin) ->
             <<"collection">> => CollectionBin,
             <<"validate">> => false,
             <<"record">> => Record
+        },
+        {ok, iolist_to_binary(json:encode(Body))}
+    catch _:Reason ->
+        {error, fmt(Reason)}
+    end.
+
+%% Assemble {"repo": Did, "collection": Collection, "rkey": Rkey, "validate": false, "record": <decoded JSON>}.
+build_put_record_body(DidBin, CollectionBin, RkeyBin, RecordJsonBin) ->
+    try
+        Record = json:decode(RecordJsonBin),
+        Body = #{
+            <<"repo">> => DidBin,
+            <<"collection">> => CollectionBin,
+            <<"rkey">> => RkeyBin,
+            <<"validate">> => false,
+            <<"record">> => Record
+        },
+        {ok, iolist_to_binary(json:encode(Body))}
+    catch _:Reason ->
+        {error, fmt(Reason)}
+    end.
+
+%% Assemble {"repo": Did, "collection": Collection, "rkey": Rkey}.
+build_delete_record_body(DidBin, CollectionBin, RkeyBin) ->
+    try
+        Body = #{
+            <<"repo">> => DidBin,
+            <<"collection">> => CollectionBin,
+            <<"rkey">> => RkeyBin
         },
         {ok, iolist_to_binary(json:encode(Body))}
     catch _:Reason ->

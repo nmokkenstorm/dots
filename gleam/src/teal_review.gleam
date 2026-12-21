@@ -23,7 +23,7 @@ import teal_review/term
 const refresh_ms = 2000
 
 pub const oauth_scope =
-  "atproto repo:fm.teal.feed.play?action=create&action=update repo:fm.teal.actor.status?action=create&action=update"
+  "atproto repo:fm.teal.feed.play?action=create&action=update repo:fm.teal.actor.status"
 
 pub fn main() -> Nil {
   case argv.load().arguments {
@@ -32,6 +32,10 @@ pub fn main() -> Nil {
       proc.halt(1)
     }
     ["login", handle] -> run_login(handle)
+    ["publish", "create", collection] -> run_publish_create(collection)
+    ["publish", "put", collection, rkey] -> run_publish_put(collection, rkey)
+    ["publish", "delete", collection, rkey] ->
+      run_publish_delete(collection, rkey)
     ["list"] -> run_list()
     ["open", url] -> {
       let _ = store.open_url(url)
@@ -90,6 +94,43 @@ fn run_login(handle: String) -> Nil {
             <> ")",
           )
       }
+    }
+  }
+}
+
+fn run_publish_create(collection: String) -> Nil {
+  let body = proc.read_stdin()
+  finish_publish(atproto.create_record(
+    store.oauth_session_path(),
+    collection,
+    body,
+  ))
+}
+
+fn run_publish_put(collection: String, rkey: String) -> Nil {
+  let body = proc.read_stdin()
+  finish_publish(atproto.put_record(
+    store.oauth_session_path(),
+    collection,
+    rkey,
+    body,
+  ))
+}
+
+fn run_publish_delete(collection: String, rkey: String) -> Nil {
+  finish_publish(atproto.delete_record(
+    store.oauth_session_path(),
+    collection,
+    rkey,
+  ))
+}
+
+fn finish_publish(outcome: Result(String, String)) -> Nil {
+  case outcome {
+    Ok(resp) -> proc.write_stdout(resp <> "\n")
+    Error(err) -> {
+      io.println_error("teal: " <> err)
+      proc.halt(1)
     }
   }
 }

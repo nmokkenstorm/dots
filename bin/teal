@@ -63,6 +63,9 @@ case "$cmd" in
   login)
     run_gleam login "$@"
     ;;
+  publish)
+    run_gleam publish "$@"
+    ;;
   review)
     if [ "$#" -eq 0 ] && [ ! -t 1 ]; then
       run_gleam list

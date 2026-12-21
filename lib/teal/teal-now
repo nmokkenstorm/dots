@@ -80,6 +80,7 @@ tracklist = load_sibling("teal-tracklist")
 launchd = load_sibling("teal-launchd")
 atomic = load_sibling("teal-atomic")
 CONFIG = Path(os.environ.get("TEAL_NOW_CONFIG", Path.home() / ".config/teal-now/config.json"))
+OAUTH = Path(os.environ.get("TEAL_NOW_OAUTH", Path.home() / ".config/teal-now/oauth.json"))
 STATE = Path(os.environ.get("TEAL_NOW_STATE", Path.home() / ".local/state/teal-now"))
 LEGACY_PIDFILE = STATE / "teal-now.pid"
 OUTBOX = STATE / "outbox.jsonl"
@@ -636,16 +637,29 @@ def goat_with(args, record):
         return False, f"record file: {errno.errorcode.get(error.errno, 'unknown')}"
 
 
+def beam_publish(args, record=None):
+    cli = Path(__file__).resolve().parents[2] / "bin" / "teal"
+    body = json.dumps(record) if record is not None else None
+    result = subprocess.run([str(cli), "publish", *args], input=body, capture_output=True, text=True, timeout=30)
+    return result.returncode == 0, (result.stderr or result.stdout).strip()
+
+
 def write_status(record):
+    if OAUTH.is_file():
+        return beam_publish(["put", "fm.teal.actor.status", "self"], record)
     ok, err = goat_with(["record", "update", "--no-validate", "-r", "self"], record)
     return (ok, err) if ok else goat_with(["record", "create", "--no-validate", "-r", "self"], record)
 
 
 def clear_status():
+    if OAUTH.is_file():
+        return beam_publish(["delete", "fm.teal.actor.status", "self"])
     return goat(["record", "delete", "-c", "fm.teal.actor.status", "-r", "self"])
 
 
 def write_play(record):
+    if OAUTH.is_file():
+        return beam_publish(["create", "fm.teal.feed.play"], record)
     return goat_with(["record", "create", "--no-validate"], record)
 
 
@@ -677,7 +691,11 @@ def enrich_pass(lookup, now):
         if got and not getattr(lookup, "failed", False):
             tried[rkey] = now.timestamp()
         if record is not None:
-            updated, err = goat_with(["record", "update", "--no-validate", "-r", rkey], record)
+            updated, err = (
+                beam_publish(["put", "fm.teal.feed.play", rkey], record)
+                if OAUTH.is_file()
+                else goat_with(["record", "update", "--no-validate", "-r", rkey], record)
+            )
             log(f"enriched {rkey} {record['trackName']!r}" if updated else f"enrich {rkey} failed: {err}")
     save(ENRICH_TRIED, tried, "enrich-tried")
 
