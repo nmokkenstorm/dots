@@ -9,4 +9,5 @@ if [ "${1:-}" = "--on" ]; then
   nohup "$self" --daemon >/dev/null 2>&1 &
   exit 0
 fi
+export HOME="${HOME:-/tmp}"
 exec erl -pa "$ship"/*/ebin -noshell -eval 'panebar:main(), erlang:halt().' -extra "$@"

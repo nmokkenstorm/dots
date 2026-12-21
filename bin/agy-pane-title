@@ -5,4 +5,5 @@ self=$(readlink -f "$0")
 bin_dir="$(dirname "$self")"
 ship="$(dirname "$bin_dir")/gleam/build/erlang-shipment"
 [ -d "$ship" ] || { echo "agy-pane-title: not built; run install.sh or (cd gleam && gleam export erlang-shipment)" >&2; exit 1; }
+export HOME="${HOME:-/tmp}"
 DOTS_BIN_DIR="$bin_dir" exec erl -pa "$ship"/*/ebin -noshell -eval 'agy_pane_title:main(), erlang:halt().' -extra "$@"
