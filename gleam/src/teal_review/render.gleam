@@ -417,7 +417,7 @@ fn status_line(message: String) -> Line {
         False ->
           case
             string.starts_with(message, "rejected")
-            || string.starts_with(message, "teal-now:")
+            || string.starts_with(message, "teal:")
             || string.starts_with(message, "could not")
           {
             True -> Love

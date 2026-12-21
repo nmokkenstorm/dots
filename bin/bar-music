@@ -34,6 +34,6 @@ render() {
 # The bar's on/off switches teal-now with it, so publishing never outlives the visible footer.
 case "${1:-}" in
   summarise) summarise ;;
-  --on|--off) command -v teal-now >/dev/null 2>&1 && teal-now "$1"; bar_main "$@" ;;
+  --on|--off) command -v teal >/dev/null 2>&1 && teal "$1"; bar_main "$@" ;;
   *) bar_main "$@" ;;
 esac

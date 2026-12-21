@@ -1,0 +1,77 @@
+#!/bin/sh
+# teal: unified CLI for teal.fm scrobbling, OAuth login, held-play review, and tracklists.
+set -eu
+
+self=$(readlink -f "$0")
+root=$(dirname "$(dirname "$self")")
+ship="$root/gleam/build/erlang-shipment"
+lib="$root/lib/teal"
+export HOME="${HOME:-/tmp}"
+
+run_gleam() {
+  [ -d "$ship" ] || {
+    echo "teal: not built; run install.sh or (cd gleam && gleam export erlang-shipment)" >&2
+    exit 1
+  }
+  exec erl -pa "$ship"/*/ebin -noshell -eval 'teal_review:main(), erlang:halt().' -extra "$@"
+}
+
+usage() {
+  cat <<'EOF'
+usage: teal <command> [args]
+
+  teal                       show daemon status
+  teal on | off | toggle     manage the launchd scrobbler agent
+  teal run [--dry-run]       run the scrobbler daemon in the foreground
+  teal login <handle>        authenticate via ATProto OAuth
+  teal review [subcommand]   open review pane (or: list, approve, reject, prefetch, open)
+  teal enrich                re-match published plays without MusicBrainz ids
+  teal tracklist [args]      split a long YouTube video into track segments
+EOF
+}
+
+cmd="${1:-status}"
+if [ "$#" -gt 0 ]; then
+  shift
+fi
+
+case "$cmd" in
+  -h|--help|help)
+    usage
+    ;;
+  status)
+    exec "$lib/teal-now"
+    ;;
+  on|--on)
+    exec "$lib/teal-now" --on
+    ;;
+  off|--off)
+    exec "$lib/teal-now" --off
+    ;;
+  toggle|--toggle)
+    exec "$lib/teal-now" --toggle
+    ;;
+  run)
+    exec "$lib/teal-now" run "$@"
+    ;;
+  enrich)
+    exec "$lib/teal-now" enrich "$@"
+    ;;
+  tracklist)
+    exec "$lib/teal-tracklist" "$@"
+    ;;
+  login)
+    run_gleam login "$@"
+    ;;
+  review)
+    if [ "$#" -eq 0 ] && [ ! -t 1 ]; then
+      run_gleam list
+    fi
+    run_gleam "$@"
+    ;;
+  *)
+    echo "teal: unknown command '$cmd'" >&2
+    usage >&2
+    exit 1
+    ;;
+esac

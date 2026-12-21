@@ -5,7 +5,7 @@ import importlib.util
 import unittest
 from pathlib import Path
 
-PATH = Path(__file__).resolve().parents[1] / "bin" / "teal-tracklist"
+PATH = Path(__file__).resolve().parents[1] / "lib" / "teal" / "teal-tracklist"
 loader = importlib.machinery.SourceFileLoader("teal_tracklist", str(PATH))
 spec = importlib.util.spec_from_loader("teal_tracklist", loader)
 tt = importlib.util.module_from_spec(spec)

@@ -246,7 +246,7 @@ if PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH" command -v gleam 
     (cd "$root/gleam" && PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH" gleam export erlang-shipment > /dev/null)
 fi
 
-for tool in bar bar-lib bar-sys bar-pr bar-reeds bar-music bar-usage usage-report teal-now teal-tracklist teal-review-pane panebar tmux-prefix pane-title agy-pane-title agy-title statmon throb train glab-merge zscaler-hold claude-account agents-md agent-transcript-backup transcribe-call call-devices gh-attach; do
+for tool in bar bar-lib bar-sys bar-pr bar-reeds bar-music bar-usage usage-report teal panebar tmux-prefix pane-title agy-pane-title agy-title statmon throb train glab-merge zscaler-hold claude-account agents-md agent-transcript-backup transcribe-call call-devices gh-attach; do
   ln -sf "$root/bin/$tool" ~/.local/bin/"$tool"
 done
 

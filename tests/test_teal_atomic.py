@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-PATH = Path(__file__).resolve().parents[1] / "bin" / "teal-atomic"
+PATH = Path(__file__).resolve().parents[1] / "lib" / "teal" / "teal-atomic"
 loader = importlib.machinery.SourceFileLoader("teal_atomic", str(PATH))
 ta = importlib.util.module_from_spec(importlib.util.spec_from_loader("teal_atomic", loader))
 loader.exec_module(ta)

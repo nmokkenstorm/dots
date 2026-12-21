@@ -733,9 +733,9 @@ def apply(effect, dry_run):
         return
     if kind == "review":
         keep(queue_of().append, payload[0])
-        pane = Path(__file__).resolve().parent / "teal-review-pane"
-        if pane.exists():
-            subprocess.Popen([str(pane), "prefetch-last"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        cli = Path(__file__).resolve().parents[2] / "bin" / "teal"
+        if cli.exists():
+            subprocess.Popen([str(cli), "review", "prefetch-last"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         return
     ok, err = {
         "status": lambda: write_status(payload[0]),
@@ -875,11 +875,10 @@ def queue_of():
 
 
 def review(argv):
-    pane = Path(__file__).resolve().parent / "teal-review-pane"
-    if not pane.exists():
-        sys.exit("teal-now: teal-review-pane not found")
-    args = argv if (argv or sys.stdout.isatty()) else ["list"]
-    os.execv(str(pane), [str(pane), *args])
+    cli = Path(__file__).resolve().parents[2] / "bin" / "teal"
+    if not cli.exists():
+        sys.exit("teal: bin/teal not found")
+    os.execv(str(cli), [str(cli), "review", *argv])
 
 
 def launchctl(args):

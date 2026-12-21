@@ -1,8 +1,0 @@
-#!/bin/sh
-# teal-review-pane: the Gleam review pane for teal-now's held plays, run from gleam/'s erlang-shipment.
-set -eu
-self=$(readlink -f "$0")
-ship="$(dirname "$(dirname "$self")")/gleam/build/erlang-shipment"
-[ -d "$ship" ] || { echo "teal-review-pane: not built; run install.sh or (cd gleam && gleam export erlang-shipment)" >&2; exit 1; }
-export HOME="${HOME:-/tmp}"
-exec erl -pa "$ship"/*/ebin -noshell -eval 'teal_review:main(), erlang:halt().' -extra "$@"

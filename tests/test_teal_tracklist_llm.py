@@ -6,11 +6,11 @@ import json
 import unittest
 from pathlib import Path
 
-BIN = Path(__file__).resolve().parents[1] / "bin"
+LIB = Path(__file__).resolve().parents[1] / "lib" / "teal"
 
 
 def load(name):
-    loader = importlib.machinery.SourceFileLoader(name.replace("-", "_"), str(BIN / name))
+    loader = importlib.machinery.SourceFileLoader(name.replace("-", "_"), str(LIB / name))
     module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(module)
     return module

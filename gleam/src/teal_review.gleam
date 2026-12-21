@@ -28,7 +28,7 @@ pub const oauth_scope =
 pub fn main() -> Nil {
   case argv.load().arguments {
     ["login"] -> {
-      io.println_error("usage: teal-now review login <handle>")
+      io.println_error("usage: teal login <handle>")
       proc.halt(1)
     }
     ["login", handle] -> run_login(handle)
@@ -134,7 +134,7 @@ fn run_cli_decide(index_str: String, approve: Bool, remember: Bool) -> Nil {
             )
           case string.contains(outcome, "failed") {
             True -> {
-              io.println_error("teal-now: " <> outcome)
+              io.println_error("teal: " <> outcome)
               proc.halt(1)
             }
             False -> {
@@ -147,12 +147,12 @@ fn run_cli_decide(index_str: String, approve: Bool, remember: Bool) -> Nil {
           }
         }
         Error(Nil) -> {
-          io.println_error("teal-now: no held play at index " <> index_str)
+          io.println_error("teal: no held play at index " <> index_str)
           proc.halt(1)
         }
       }
     _ -> {
-      io.println_error("teal-now: invalid index " <> index_str)
+      io.println_error("teal: invalid index " <> index_str)
       proc.halt(1)
     }
   }

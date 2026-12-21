@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-PATH = Path(__file__).resolve().parents[1] / "bin" / "teal-now"
+PATH = Path(__file__).resolve().parents[1] / "lib" / "teal" / "teal-now"
 loader = importlib.machinery.SourceFileLoader("teal_now", str(PATH))
 spec = importlib.util.spec_from_loader("teal_now", loader)
 tn = importlib.util.module_from_spec(spec)

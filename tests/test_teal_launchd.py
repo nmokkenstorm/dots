@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-PATH = Path(__file__).resolve().parents[1] / "bin" / "teal-launchd"
+PATH = Path(__file__).resolve().parents[1] / "lib" / "teal" / "teal-launchd"
 loader = importlib.machinery.SourceFileLoader("teal_launchd", str(PATH))
 tl = importlib.util.module_from_spec(importlib.util.spec_from_loader("teal_launchd", loader))
 loader.exec_module(tl)
