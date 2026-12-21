@@ -116,6 +116,18 @@ class Queue:
             self.write(self.path, "".join(json.dumps(row) + "\n" for row in kept))
         self.nudge(len(kept))
 
+    def replace(self, old, new):
+        """Swap one held row in place if it is still queued; returns True when updated."""
+        target = key_of(old)
+        with self.locked():
+            rows = self.load()
+            for index, row in enumerate(rows):
+                if key_of(row) == target:
+                    rows[index] = new
+                    self.write(self.path, "".join(json.dumps(r) + "\n" for r in rows))
+                    return True
+        return False
+
 
 def carry_out(queue, decision, publish, remember):
     """Publishes and remembers; a play that fails to publish stays held. Returns a one-line outcome."""

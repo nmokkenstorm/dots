@@ -1,9 +1,13 @@
-//// The teal-now review pane: keyboard-driven decisions on held plays, every change made by `teal-now review`.
+//// The teal-now review pane: keyboard-driven decisions on held plays, plus preemptive thumbnail prefetch.
 
+import argv
+import gleam/io
 import gleam/list
 import gleam/option.{Some}
+import teal_review/art.{type ImageMode, Search, VideoId}
 import teal_review/client
 import teal_review/input.{Quit}
+import teal_review/prefetch
 import teal_review/queue
 import teal_review/render
 import teal_review/term
@@ -11,15 +15,70 @@ import teal_review/term
 const refresh_ms = 2000
 
 pub fn main() -> Nil {
+  case argv.load().arguments {
+    ["prefetch"] -> run_prefetch(client.read_queue(), True)
+    ["prefetch-last"] -> {
+      let rows = case list.last(client.read_queue()) {
+        Ok(last) -> [last]
+        Error(Nil) -> []
+      }
+      run_prefetch(rows, False)
+    }
+    _ -> run_tui()
+  }
+}
+
+fn run_prefetch(rows, verbose: Bool) -> Nil {
+  let dir = client.state_dir() <> "/thumbs"
+  let fetch = fn(source) {
+    let #(cache_key, video_id, query) = case source {
+      VideoId(id) -> #(id, id, "")
+      Search(key, q) -> #(key, "", q)
+    }
+    term.fetch_thumb_sync(
+      cache_key,
+      video_id,
+      query,
+      dir,
+      art.thumb_cols,
+      art.thumb_rows,
+    )
+  }
+  let summary = prefetch.run(rows, fetch, client.attach_origin)
+  case verbose {
+    True -> io.println(prefetch.format_summary(summary))
+    False -> Nil
+  }
+}
+
+fn run_tui() -> Nil {
+  let color = term.color_mode()
+  let img_mode = client.image_mode(color)
   term.start()
-  loop(0, "")
+  loop(0, "", color, img_mode)
   term.stop()
 }
 
-fn loop(cursor: Int, message: String) -> Nil {
+fn loop(
+  cursor: Int,
+  message: String,
+  color: term.ColorMode,
+  img_mode: ImageMode,
+) -> Nil {
   let all = queue.items(client.read_queue())
   let cursor = input.clamp(cursor, list.length(all))
-  term.write(render.frame(all, cursor, message, term.size(), term.local_clock))
+  let selected = queue.selected(all, cursor)
+  let thumb = client.load_art(selected, img_mode)
+  term.write(render.frame(
+    all,
+    cursor,
+    message,
+    term.size(),
+    term.now_local(),
+    term.local_stamp,
+    color,
+    thumb,
+  ))
   let #(cursor, command) =
     input.on_key(
       cursor,
@@ -28,7 +87,8 @@ fn loop(cursor: Int, message: String) -> Nil {
     )
   case command, queue.selected(all, cursor) {
     Some(Quit), _ -> Nil
-    Some(command), Some(item) -> loop(cursor, client.carry_out(command, item))
-    _, _ -> loop(cursor, message)
+    Some(command), Some(item) ->
+      loop(cursor, client.carry_out(command, item), color, img_mode)
+    _, _ -> loop(cursor, message, color, img_mode)
   }
 }

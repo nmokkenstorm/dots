@@ -22,13 +22,13 @@ pub type Command {
   Quit
 }
 
-/// Parse the terminal layer's key token ("up", "down", "esc", one char, or "").
+/// Parse the terminal layer's key token ("up", "down", "esc", "refresh", one char, or "").
 pub fn key_of(token: String) -> Key {
   case token {
     "up" -> Up
     "down" -> Down
     "esc" -> Escape
-    "" -> Other
+    "" | "refresh" -> Other
     char -> Press(char)
   }
 }
