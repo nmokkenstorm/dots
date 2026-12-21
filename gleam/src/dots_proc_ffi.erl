@@ -6,6 +6,7 @@
     pid/0,
     halt/1,
     read_stdin/0,
+    write_stdout/1,
     today_iso/0,
     atomic_write/2,
     format_fixed/2,
@@ -16,14 +17,21 @@ pid() -> unicode:characters_to_binary(os:getpid()).
 
 halt(Status) -> erlang:halt(Status).
 
-read_stdin() -> read_stdin_acc([]).
+read_stdin() ->
+    _ = io:setopts(standard_io, [binary, {encoding, unicode}]),
+    read_stdin_acc([]).
 
 read_stdin_acc(Acc) ->
     case io:get_chars(standard_io, "", 8192) of
-        eof -> unicode:characters_to_binary(lists:reverse(Acc));
-        {error, _} -> unicode:characters_to_binary(lists:reverse(Acc));
+        eof -> iolist_to_binary(lists:reverse(Acc));
+        {error, _} -> iolist_to_binary(lists:reverse(Acc));
         Chunk -> read_stdin_acc([Chunk | Acc])
     end.
+
+write_stdout(Bin) ->
+    _ = io:setopts(standard_io, [{encoding, unicode}]),
+    io:put_chars(standard_io, Bin),
+    nil.
 
 today_iso() ->
     {{Y, M, D}, _} = calendar:local_time(),

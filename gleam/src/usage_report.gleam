@@ -2,7 +2,9 @@
 
 import argv
 import dots/ansi.{type Color, Foam, Gold, Love, Subtle}
+import dots/env
 import dots/proc
+import dots/tmux
 import envoy
 import gleam/dynamic/decode
 import gleam/float
@@ -25,8 +27,8 @@ pub type Usage {
 
 pub fn main() -> Nil {
   case argv.load().arguments {
-    ["claude"] -> run(Claude)
-    ["agy"] -> run(Agy)
+    ["claude"] -> record(Claude, proc.read_stdin())
+    ["agy"] -> record(Agy, proc.read_stdin())
     _ -> {
       io.println_error("usage: usage-report <claude|agy>")
       proc.halt(2)
@@ -34,15 +36,16 @@ pub fn main() -> Nil {
   }
 }
 
-fn run(kind: Kind) -> Nil {
-  let raw = string.trim(proc.read_stdin())
+/// Parse a raw JSON usage payload, update local state, and set tmux @pb_usage.
+pub fn record(kind: Kind, raw_input: String) -> Nil {
+  let raw = string.trim(raw_input)
   case raw {
     "" -> Nil
     _ ->
       case parse_usage(kind, raw) {
         Error(Nil) -> Nil
         Ok(usage) -> {
-          let root = state_dir()
+          let root = env.state_dir("USAGE_STATE_DIR", "usage")
           case kind {
             Claude ->
               case
@@ -81,20 +84,12 @@ fn run(kind: Kind) -> Nil {
               }
           }
           let seg = format_pane_usage(usage.pct, usage.cost)
-          case envoy.get("TMUX_PANE") {
-            Ok(pane_id) if pane_id != "" -> {
-              let _ =
-                proc.run_status("tmux", [
-                  "set-option",
-                  "-pq",
-                  "-t",
-                  pane_id,
-                  "@pb_usage",
-                  seg,
-                ])
+          case tmux.current_pane() {
+            Some(pane_id) -> {
+              let _ = tmux.set_pane_option(pane_id, "@pb_usage", seg)
               Nil
             }
-            _ -> Nil
+            None -> Nil
           }
         }
       }
@@ -173,25 +168,19 @@ pub fn format_pane_usage(pct: Option(Int), cost: Option(Float)) -> String {
 pub fn claude_account(config_dir: Option(String)) -> String {
   case config_dir {
     None -> "work"
-    Some(raw) -> {
-      let trimmed = trim_trailing_slashes(raw)
-      case trimmed {
-        "" -> "work"
-        _ ->
-          case string.split(trimmed, "/") |> list.last |> result.unwrap("") {
-            ".claude" -> "work"
-            base ->
-              case string.starts_with(base, ".claude-") {
-                True ->
-                  case string.drop_start(base, 8) {
-                    "" -> "work"
-                    name -> name
-                  }
-                False -> base
+    Some(raw) ->
+      case env.base_name(raw) {
+        "" | ".claude" -> "work"
+        base ->
+          case string.starts_with(base, ".claude-") {
+            True ->
+              case string.drop_start(base, 8) {
+                "" -> "work"
+                name -> name
               }
+            False -> base
           }
       }
-    }
   }
 }
 
@@ -205,25 +194,4 @@ pub fn safe_id(raw: String) -> String {
     )
   })
   |> string.concat
-}
-
-fn state_dir() -> String {
-  case envoy.get("USAGE_STATE_DIR") {
-    Ok(override) if override != "" -> override
-    _ ->
-      case envoy.get("XDG_STATE_HOME") {
-        Ok(xdg) if xdg != "" -> xdg <> "/usage"
-        _ -> {
-          let home = envoy.get("HOME") |> result.unwrap("")
-          home <> "/.local/state/usage"
-        }
-      }
-  }
-}
-
-fn trim_trailing_slashes(path: String) -> String {
-  case string.ends_with(path, "/") {
-    True -> trim_trailing_slashes(string.drop_end(path, 1))
-    False -> path
-  }
 }

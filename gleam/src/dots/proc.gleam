@@ -18,6 +18,9 @@ pub fn halt(status: Int) -> Nil
 @external(erlang, "dots_proc_ffi", "read_stdin")
 pub fn read_stdin() -> String
 
+@external(erlang, "dots_proc_ffi", "write_stdout")
+pub fn write_stdout(text: String) -> Nil
+
 @external(erlang, "dots_proc_ffi", "today_iso")
 pub fn today_iso() -> String
 

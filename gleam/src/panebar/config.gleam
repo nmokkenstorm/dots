@@ -1,5 +1,6 @@
 //// Per-project pane-border configuration (.panebar.conf / .nut.conf) and color helpers.
 
+import dots/tmux
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -18,7 +19,7 @@ pub type ProjectConfig {
 
 /// Escape '#' so tmux does not treat literal hashes as format directives.
 pub fn escape_tmux(value: String) -> String {
-  string.replace(value, each: "#", with: "##")
+  tmux.escape(value)
 }
 
 /// Parse a simple key=value config file (.panebar.conf or .nut.conf).

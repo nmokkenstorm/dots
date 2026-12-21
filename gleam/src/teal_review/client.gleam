@@ -1,7 +1,9 @@
 //// IO boundary for teal-now: reading review.jsonl, caching thumbnails, and running review subcommands.
 
 import dots/ansi.{type ColorMode}
+import dots/env
 import dots/proc
+import dots/tmux
 import envoy
 import gleam/bit_array
 import gleam/int
@@ -22,9 +24,7 @@ import teal_review/row.{type Row}
 import teal_review/term
 
 pub fn state_dir() -> String {
-  let home = envoy.get("HOME") |> result.unwrap("")
-  envoy.get("TEAL_NOW_STATE")
-  |> result.unwrap(home <> "/.local/state/teal-now")
+  env.state_dir("TEAL_NOW_STATE", "teal-now")
 }
 
 pub fn read_queue() -> List(Row) {
@@ -42,18 +42,8 @@ pub fn image_mode(color_mode: ColorMode) -> ImageMode {
     || term_program == "kitty"
     || term_program == "ghostty"
     || term_program == "wezterm"
-  let in_tmux = envoy.get("TMUX") |> result.is_ok
-  let passthrough = case in_tmux && kitty_capable {
-    False -> False
-    True ->
-      case proc.run("tmux", ["show", "-gv", "allow-passthrough"]) {
-        #(0, out) -> {
-          let val = string.trim(out)
-          val == "on" || val == "all"
-        }
-        _ -> False
-      }
-  }
+  let in_tmux = tmux.in_tmux()
+  let passthrough = kitty_capable && tmux.passthrough_enabled()
   art.detect_mode(color_mode, kitty_capable, in_tmux, passthrough)
 }
 
@@ -176,7 +166,7 @@ fn with_stdin_json(
   args: List(String),
 ) -> Result(String, String) {
   let file =
-    temp_dir()
+    env.temp_dir()
     <> "/teal-review-"
     <> proc.pid()
     <> "-"
@@ -220,15 +210,6 @@ fn unwrap_message(outcome: Result(String, String)) -> String {
 
 fn teal_now_bin() -> String {
   envoy.get("TEAL_NOW_BIN") |> result.unwrap("teal-now")
-}
-
-fn temp_dir() -> String {
-  let raw =
-    envoy.get("TMPDIR") |> result.unwrap("/tmp") |> string.replace("//", "/")
-  case string.ends_with(raw, "/") {
-    True -> string.drop_end(raw, 1)
-    False -> raw
-  }
 }
 
 @external(erlang, "erlang", "unique_integer")
