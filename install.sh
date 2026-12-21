@@ -197,12 +197,11 @@ else
     echo "No $private; skipping client identities, 1Password SSH agent config and PR bar repos"
 fi
 
-# Global agent instructions: one generated file shared by Claude Code and Codex
+# Global agent instructions: generated read-only file shared by Claude Code and Gemini (Antigravity)
 echo "Building global agent instructions..."
-mkdir -p ~/.codex
 "$root/bin/agents-md"
 ln -sfn ~/.config/agents/AGENTS.md ~/.claude/CLAUDE.md
-ln -sfn ~/.config/agents/AGENTS.md ~/.codex/AGENTS.md
+ln -sfn ~/.config/agents/AGENTS.md ~/.gemini/config/GEMINI.md
 
 # Second Claude account: personal config dir sharing the base instructions and tooling; the
 # account layer is rules/account.md from ~/.config/agents/<account>.md, settings stay per account
@@ -242,12 +241,12 @@ if command -v swiftc &> /dev/null; then
     swiftc -O -o ~/.local/bin/setout "$root/audio/setout.swift"
 fi
 
-# Gleam tools (researchmon, panebar) run from an erlang-shipment built in place
+# Gleam tools (panebar) run from an erlang-shipment built in place
 if PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH" command -v gleam &> /dev/null; then
     (cd "$root/gleam" && PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH" gleam export erlang-shipment > /dev/null)
 fi
 
-for tool in bar bar-lib bar-sys bar-pr bar-reeds bar-music bar-usage usage-report teal-now teal-tracklist researchmon teal-review-pane panebar tmux-prefix pane-title agy-pane-title agy-title statmon throb train glab-merge codex-wt zscaler-hold claude-account codex-watch agents-md transcribe-call call-devices gh-attach; do
+for tool in bar bar-lib bar-sys bar-pr bar-reeds bar-music bar-usage usage-report teal-now teal-tracklist teal-review-pane panebar tmux-prefix pane-title agy-pane-title agy-title statmon throb train glab-merge zscaler-hold claude-account agents-md agent-transcript-backup transcribe-call call-devices gh-attach; do
   ln -sf "$root/bin/$tool" ~/.local/bin/"$tool"
 done
 

@@ -113,6 +113,10 @@ A shell script is code and gets the same readability bar; density is not clevern
 - Keep ad hoc scripts in the scratchpad, never committed; shared state lives in `train` or `reeds`, never per-session files
 - For merge/release sequences, use `train new` + `train mark` instead of bespoke scripts
 
+### CLI Colors
+
+- Prefer Rose Pine (standard) or Tokyo Night palettes for CLI tools, TUIs, and status watchers (truecolor ANSI; respect `NO_COLOR`)
+
 ### Research
 
 - `git fetch` first and inspect `origin/main` via `git show`/`git grep`, not the local checkout; state the ref and recheck before acting in long sessions
@@ -142,7 +146,8 @@ A shell script is code and gets the same readability bar; density is not clevern
 ### PR Descriptions
 
 - Follow the repo's PR/MR template and language where available
-- Default shape: one-paragraph Summary + Resolves markdown links; no Test plan/Root cause/Verification/Follow-ups unless the template asks; readable in 10-15s
+- Default shape: `## Summary` (1-2 sentences), `## Changes` (bulleted list), and `## Related` (`Resolves` markdown links); no Test plan/Root cause/Verification/Follow-ups, test counts, warning counts, or "updated tests" bullets unless the template asks; readable in 10-15s
+- Tangled does not auto-link bare `#123` refs: always write full clickable markdown links (`[#123](https://tangled.org/<owner>/<repo>/issues/123)`)
 
 ### PR and Issue Comments
 

@@ -1,0 +1,113 @@
+#!/bin/bash
+# Incremental backup of AI coding agent transcripts (Claude Code, Antigravity CLI,
+# Gemini CLI, Codex). Mirrors without --delete so pruned or deleted sessions persist
+# indefinitely, with an optional offsite mirror when configured and mounted.
+
+set -euo pipefail
+
+BACKUP_ROOT="${AGENT_BACKUP_ROOT:-$HOME/Backups}"
+OFFSITE_ROOT="${AGENT_BACKUP_OFFSITE_ROOT:-}"
+HOST_TAG="${AGENT_BACKUP_HOST:-$(hostname -s | tr '[:upper:]' '[:lower:]')}"
+CLAUDE_ACCOUNTS="${CLAUDE_BACKUP_ACCOUNTS:-$HOME/.claude: $HOME/.claude-personal:-personal}"
+MIN_FREE_GB="${AGENT_BACKUP_MIN_FREE_GB:-10}"
+LOCKDIR="$BACKUP_ROOT/.agent-transcript-backup.lock"
+
+log() { printf '%s  %s\n' "$(date '+%Y-%m-%d %H:%M:%S %Z')" "$*"; }
+
+mkdir -p "$BACKUP_ROOT"
+
+# mkdir is atomic; macOS has no flock. Reclaim stale locks whose PID is gone.
+if ! mkdir "$LOCKDIR" 2>/dev/null; then
+  holder=$(cat "$LOCKDIR/pid" 2>/dev/null || echo "")
+  if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
+    log "another run (pid $holder) holds the lock, skipping"
+    exit 0
+  fi
+  log "reclaiming stale lock from pid ${holder:-unknown}"
+  rm -rf "$LOCKDIR"
+  mkdir "$LOCKDIR" || { log "ERROR: could not acquire lock"; exit 1; }
+fi
+echo $$ >"$LOCKDIR/pid"
+trap 'rm -rf "$LOCKDIR"' EXIT
+
+free_gb=$(df -g "$BACKUP_ROOT" | awk 'NR==2 {print $4}')
+if [ "$free_gb" -lt "$MIN_FREE_GB" ]; then
+  log "ERROR: only ${free_gb}G free on the backup volume, need ${MIN_FREE_GB}G. Skipping."
+  exit 1
+fi
+
+sync_dir() {
+  local label="$1" src="$2" dst="$3"
+  shift 3
+  if [ ! -d "$src" ]; then
+    log "$label: skipping ($src not found)"
+    return 0
+  fi
+  mkdir -p "$dst"
+  local stats
+  stats=$(nice -n 19 rsync -a --stats "$@" "$src/" "$dst/" \
+    | grep -E 'Number of regular files transferred|Total transferred file size' || true)
+  log "$label: $(echo "$stats" | tr '\n' ' ' | tr -s ' ')"
+}
+
+sync_file() {
+  local src="$1" dst="$2"
+  [ -f "$src" ] || return 0
+  mkdir -p "$(dirname "$dst")"
+  rsync -a "$src" "$dst"
+}
+
+# 1. Claude Code (multiple config dirs)
+CLAUDE_DEST="$BACKUP_ROOT/claude-transcripts"
+for account in $CLAUDE_ACCOUNTS; do
+  cfg="${account%%:*}"
+  suffix="${account#*:}"
+  sync_dir "claude${suffix}" "$cfg/projects" "$CLAUDE_DEST/projects$suffix"
+  sync_file "$cfg/history.jsonl" "$CLAUDE_DEST/history$suffix.jsonl"
+  sync_file "$cfg/stats-cache.json" "$CLAUDE_DEST/stats-cache$suffix.json"
+done
+
+# 2. Antigravity CLI (per-host subdir to keep multi-machine backups separate)
+AGY_SRC="$HOME/.gemini/antigravity-cli"
+AGY_DEST="$BACKUP_ROOT/antigravity/$HOST_TAG"
+sync_dir "antigravity" "$AGY_SRC/brain" "$AGY_DEST/brain"
+sync_file "$AGY_SRC/history.jsonl" "$AGY_DEST/history.jsonl"
+
+# 3. Gemini CLI (session chats + logs, excluding helper binaries)
+sync_dir "gemini-cli" "$HOME/.gemini/tmp" "$BACKUP_ROOT/gemini-cli" --exclude 'bin/'
+
+# 4. Codex CLI (ready for whenever ~/.codex exists)
+CODEX_SRC="${CODEX_HOME:-$HOME/.codex}"
+CODEX_DEST="$BACKUP_ROOT/codex"
+sync_dir "codex" "$CODEX_SRC/sessions" "$CODEX_DEST/sessions"
+sync_file "$CODEX_SRC/history.jsonl" "$CODEX_DEST/history.jsonl"
+
+log "local backup done (${free_gb}G free)"
+
+# Optional offsite mirror (e.g. external drive). Never uses --delete.
+if [ -z "$OFFSITE_ROOT" ]; then
+  exit 0
+fi
+
+OFFSITE_VOLUME=$(echo "$OFFSITE_ROOT" | cut -d/ -f1-3)
+if ! mount | grep -q " on $OFFSITE_VOLUME "; then
+  log "offsite: $OFFSITE_VOLUME not mounted, skipping"
+  exit 0
+fi
+
+mirror_offsite() {
+  local label="$1" src="$2" dst="$3"
+  [ -d "$src" ] || return 0
+  mkdir -p "$dst"
+  local stats
+  stats=$(nice -n 19 rsync -a --stats --exclude '.backup.lock' --exclude '.agent-transcript-backup.lock' "$src/" "$dst/" \
+    | grep -E 'Number of regular files transferred|Total transferred file size' || true)
+  log "offsite/$label: $(echo "$stats" | tr '\n' ' ' | tr -s ' ')"
+}
+
+mirror_offsite "claude" "$CLAUDE_DEST" "$OFFSITE_ROOT/claude"
+mirror_offsite "antigravity" "$BACKUP_ROOT/antigravity" "$OFFSITE_ROOT/antigravity"
+mirror_offsite "gemini-cli" "$BACKUP_ROOT/gemini-cli" "$OFFSITE_ROOT/gemini-cli"
+mirror_offsite "codex" "$CODEX_DEST" "$OFFSITE_ROOT/codex"
+
+log "offsite done"

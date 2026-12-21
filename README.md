@@ -25,7 +25,6 @@ own page in `docs/` and add one line here instead of appending a section.
 - [Neovim worktree picker](docs/nvim-worktree-picker.md): `<leader>gw` worktree
   and branch picker with dirty state, divergence, and CI status
 - [tmux status bar](docs/tmux-bar.md): `bar`, `statmon`, and `throb`
-- [researchmon](docs/researchmon.md): tracked Codex research threads in the bar
 - [train](docs/train.md): merge/release trains, the curses watcher, and
   `glab-merge`
 - [transcribe-call](docs/transcribe-call.md): live call transcription with
