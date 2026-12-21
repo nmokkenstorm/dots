@@ -71,7 +71,7 @@ poll_pages(Prefix, Cursor, Rows, PagesLeft) ->
     Url = unicode:characters_to_binary(
         Base ++ "/t/" ++ EncodedPrefix ++ "?since=" ++ integer_to_list(Cursor) ++ "&limit=500"
     ),
-    case dots_http_ffi:send(<<"get">>, Url, [], <<>>, 2000, 2097152) of
+    case atproto_httpc_ffi:send(<<"get">>, Url, [], <<>>, 2000, 2097152) of
         {ok, {Status, _Headers, Body}} when Status >= 200, Status < 300 ->
             case parse_whispers_page(Body) of
                 {ok, {NextSince, More, PageRows}} ->

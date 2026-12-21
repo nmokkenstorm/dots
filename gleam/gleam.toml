@@ -9,8 +9,11 @@ gleam_crypto = ">= 1.5.0 and < 2.0.0"
 simplifile = ">= 2.6.0 and < 3.0.0"
 envoy = ">= 1.2.0 and < 2.0.0"
 argv = ">= 1.0.2 and < 2.0.0"
-atproto_core = ">= 1.0.0 and < 2.0.0"
+atproto_core = ">= 1.1.0 and < 2.0.0"
+atproto_client = ">= 0.4.4 and < 0.5.0"
+gose = ">= 2.1.0 and < 3.0.0"
 gleam_http = ">= 4.5.0 and < 5.0.0"
 
 [dev_dependencies]
 gleeunit = ">= 1.0.0 and < 2.0.0"
+kryptos = ">= 1.4.0 and < 2.0.0"
