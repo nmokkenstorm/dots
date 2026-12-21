@@ -3,6 +3,7 @@ import dots/tui.{Size}
 import gleam/dict
 import gleam/option.{None, Some}
 import gleam/string
+import train
 import train/model.{Done, Fail, Live, Mark, NeedsUser, Step, View}
 import train/watch
 
@@ -69,6 +70,32 @@ pub fn watch_renders_sections_and_split_whispers_test() {
     )
   assert string.contains(plain_idle, "no trains yet, waiting")
   assert !string.contains(plain_idle, "38;2;")
+
+  // Side-by-side whisper split preserves selected Surface highlight and renders whispers
+  let feed =
+    watch.WhisperFeed(prefix: "train", cursor: 2, state: "live", rows: [
+      watch.WhisperRow(
+        1_700_000_000_000,
+        "done",
+        "train.demo.a",
+        "{\"ok\":true}",
+      ),
+    ])
+  let split_frame =
+    watch.render_frame(
+      [view],
+      badges,
+      Some(#("demo", "b")),
+      1,
+      2000,
+      "12:00:00",
+      Some(feed),
+      Size(120, 20),
+      TrueColor,
+    )
+  assert string.contains(split_frame, "REEDS  train")
+  assert string.contains(split_frame, "demo.a")
+  assert string.contains(split_frame, "48;2;38;35;58m")
 }
 
 pub fn attended_and_complete_test() {
@@ -99,4 +126,15 @@ pub fn attended_and_complete_test() {
       Some(10),
     )
   assert model.attended(fresh_hb, 20_000)
+}
+
+pub fn parse_watch_flags_rejects_bad_flags_test() {
+  assert train.parse_watch_flags(["--bogus"], None, 2000, None)
+    == Error("unknown flag: --bogus")
+  assert train.parse_watch_flags(["--interval"], None, 2000, None)
+    == Error("--interval requires a numeric value")
+  assert train.parse_watch_flags(["--interval", "abc"], None, 2000, None)
+    == Error("invalid --interval value: abc")
+  assert train.parse_watch_flags(["demo", "--whispers"], None, 2000, None)
+    == Ok(#(Some("demo"), 2000, Some("train")))
 }

@@ -18,7 +18,11 @@ pub fn current_pane() -> Option(String) {
 }
 
 pub fn set_pane_option(pane_id: String, name: String, value: String) -> Int {
-  proc.run_status("tmux", ["set-option", "-pq", "-t", pane_id, name, value])
+  proc.run_status_timeout(
+    "tmux",
+    ["set-option", "-pq", "-t", pane_id, name, value],
+    2000,
+  )
 }
 
 pub fn passthrough_enabled() -> Bool {

@@ -5,6 +5,7 @@ import dots/proc
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
+import gleam/option.{None}
 import gleam/string
 import usage_report.{Agy}
 
@@ -36,21 +37,51 @@ pub fn main() -> Nil {
 }
 
 pub fn parse_payload(raw: String) -> Result(Payload, Nil) {
+  let ws_decoder = {
+    use project_dir <- decode.optional_field(
+      "project_dir",
+      None,
+      decode.optional(decode.string),
+    )
+    use current_dir <- decode.optional_field(
+      "current_dir",
+      None,
+      decode.optional(decode.string),
+    )
+    decode.success(#(
+      option.unwrap(project_dir, ""),
+      option.unwrap(current_dir, ""),
+    ))
+  }
   let decoder = {
-    use title <- decode.optional_field("conversation_title", "", decode.string)
-    use state <- decode.optional_field("agent_state", "idle", decode.string)
-    use project_dir <- decode.then(decode.optionally_at(
-      ["workspace", "project_dir"],
-      "",
-      decode.string,
+    use title <- decode.optional_field(
+      "conversation_title",
+      None,
+      decode.optional(decode.string),
+    )
+    use state <- decode.optional_field(
+      "agent_state",
+      None,
+      decode.optional(decode.string),
+    )
+    use ws <- decode.optional_field(
+      "workspace",
+      None,
+      decode.optional(ws_decoder),
+    )
+    use cwd <- decode.optional_field(
+      "cwd",
+      None,
+      decode.optional(decode.string),
+    )
+    let #(project_dir, current_dir) = option.unwrap(ws, #("", ""))
+    decode.success(Payload(
+      option.unwrap(title, ""),
+      option.unwrap(state, "idle"),
+      project_dir,
+      current_dir,
+      option.unwrap(cwd, ""),
     ))
-    use current_dir <- decode.then(decode.optionally_at(
-      ["workspace", "current_dir"],
-      "",
-      decode.string,
-    ))
-    use cwd <- decode.optional_field("cwd", "", decode.string)
-    decode.success(Payload(title, state, project_dir, current_dir, cwd))
   }
   case json.parse(raw, decoder) {
     Ok(p) -> Ok(p)

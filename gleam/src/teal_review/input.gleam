@@ -47,7 +47,7 @@ pub fn on_key(cursor: Int, key: Key, count: Int) -> #(Int, Option(Command)) {
     Press("r") -> #(cursor, Some(Decide(Reject(False))))
     Press("R") -> #(cursor, Some(Decide(Reject(True))))
     Press("o") -> #(cursor, Some(Open))
-    Press("q") | Escape -> #(cursor, Some(Quit))
+    Press("q") | Press("\u{03}") | Escape -> #(cursor, Some(Quit))
     _ -> #(cursor, None)
   }
 }

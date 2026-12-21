@@ -39,6 +39,23 @@ pub fn agy_pane_title_strips_filler_urls_and_logs_test() {
     ))
     == "agy ✓ can we also reload our local config"
 
+  assert agy_pane_title.format_title(HookPayload(
+      "PreInvocation",
+      "check\t(https://github.com/a/b/pull/42)",
+      "/repo/dots",
+    ))
+    == "agy ● check (42)"
+
   assert agy_pane_title.format_title(HookPayload("Stop", "", "/repo/dots"))
     == "agy ✓ dots"
+
+  // Explicit JSON null fields decode cleanly
+  assert agy_title.parse_payload(
+      "{\"conversation_title\":null,\"agent_state\":null,\"workspace\":null,\"cwd\":null}",
+    )
+    == Ok(Payload("", "idle", "", "", ""))
+  assert agy_pane_title.parse_payload(
+      "{\"hookEventName\":null,\"lastUserInput\":null,\"cwd\":null}",
+    )
+    == Ok(HookPayload("", "", ""))
 }

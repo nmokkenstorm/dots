@@ -150,28 +150,39 @@ pub fn render_line(line: Line, width: Int, mode: ColorMode) -> String {
 }
 
 fn grapheme_width(g: String) -> Int {
-  case string.to_utf_codepoints(g) {
+  let cps = string.to_utf_codepoints(g) |> list.map(string.utf_codepoint_to_int)
+  case cps {
     [] -> 0
-    [first, ..] -> codepoint_width(string.utf_codepoint_to_int(first))
+    [first, ..rest] ->
+      case list.contains(rest, 0xFE0F) {
+        True -> 2
+        False -> codepoint_width(first)
+      }
   }
 }
 
 fn codepoint_width(c: Int) -> Int {
   case c {
+    // Combining marks, variation selectors, ZWJ, and Unicode tag characters
     _
       if c == 0x200D
       || { c >= 0x0300 && c <= 0x036F }
       || { c >= 0xFE00 && c <= 0xFE0F }
+      || { c >= 0xE0000 && c <= 0xE007F }
     -> 0
+    // East Asian Wide / Fullwidth + common emoji/symbol blocks (excluding PUA Nerd Fonts)
     _
       if { c >= 0x1100 && c <= 0x115F }
+      || { c >= 0x231A && c <= 0x23FA }
+      || { c >= 0x2600 && c <= 0x27BF }
       || { c >= 0x2E80 && c <= 0x9FFF }
       || { c >= 0xAC00 && c <= 0xD7A3 }
       || { c >= 0xF900 && c <= 0xFAFF }
       || { c >= 0xFE10 && c <= 0xFE6F }
       || { c >= 0xFF00 && c <= 0xFF60 }
       || { c >= 0xFFE0 && c <= 0xFFE6 }
-      || c >= 0x1F300
+      || { c >= 0x1F1E6 && c <= 0x1F1FF }
+      || { c >= 0x1F300 && c <= 0x1FAFF }
     -> 2
     _ -> 1
   }

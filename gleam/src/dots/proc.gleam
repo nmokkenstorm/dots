@@ -9,6 +9,13 @@ pub fn run_output(executable: String, args: List(String)) -> Result(String, Int)
 @external(erlang, "dots_proc_ffi", "run_status")
 pub fn run_status(executable: String, args: List(String)) -> Int
 
+@external(erlang, "dots_proc_ffi", "run_status_timeout")
+pub fn run_status_timeout(
+  executable: String,
+  args: List(String),
+  timeout_ms: Int,
+) -> Int
+
 @external(erlang, "dots_proc_ffi", "pid")
 pub fn pid() -> String
 

@@ -5,14 +5,11 @@ import dots/ansi.{
   Muted, Pine, Span, Subtle, Surface, Text, dim, display_width, plain,
   render_line, rule, sanitize, span,
 }
-import dots/proc
 import dots/tui.{type Size}
-import envoy
 import gleam/dict.{type Dict}
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
-import gleam/result
 import gleam/string
 import train/model.{
   type Mark, type Status, type Step, type View, Done, Fail, Live, NeedsUser,
@@ -33,16 +30,21 @@ pub type WhisperFeed {
   )
 }
 
+type WhisperHandle
+
 type Badge =
   #(String, String)
 
 @external(erlang, "train_ffi", "format_hms_ms")
 fn format_hms_ms(ms: Int) -> String
 
-@external(erlang, "train_ffi", "parse_whispers_page")
-fn parse_whispers_page(
-  raw: String,
-) -> Result(#(Int, Bool, List(#(Int, String, String, String))), Nil)
+@external(erlang, "train_ffi", "start_whispers")
+fn start_whispers(prefix: String, interval_ms: Int) -> WhisperHandle
+
+@external(erlang, "train_ffi", "whispers_snapshot")
+fn raw_whispers_snapshot(
+  handle: WhisperHandle,
+) -> #(String, List(#(Int, String, String, String)))
 
 pub fn run(
   fixed_id: Option(String),
@@ -50,10 +52,10 @@ pub fn run(
   whispers_prefix: Option(String),
 ) -> Int {
   let color = ansi.color_mode()
-  let feed =
-    option.map(whispers_prefix, fn(p) { WhisperFeed(p, 0, "init", []) })
   tui.with_raw(fn() {
-    loop(fixed_id, interval_ms, color, feed, dict.new(), None, "")
+    let poller =
+      option.map(whispers_prefix, fn(p) { #(p, start_whispers(p, interval_ms)) })
+    loop(fixed_id, interval_ms, color, poller, dict.new(), None, "")
   })
 }
 
@@ -61,12 +63,12 @@ fn loop(
   fixed_id: Option(String),
   interval_ms: Int,
   color: ColorMode,
-  feed: Option(WhisperFeed),
+  poller: Option(#(String, WhisperHandle)),
   prev: Dict(String, Bool),
   selected: Option(Badge),
   last_frame: String,
 ) -> Int {
-  let next_feed = option.map(feed, poll_whispers)
+  let feed = option.map(poller, snapshot_feed)
   let views = load_views(fixed_id)
   let waiting = collect_waiting(views)
   let badges =
@@ -88,7 +90,7 @@ fn loop(
       list.length(waiting),
       interval_ms,
       tui.now_hms(),
-      next_feed,
+      feed,
       tui.size(),
       color,
     )
@@ -99,9 +101,8 @@ fn loop(
   case views {
     [] ->
       case tui.next_key(interval_ms) {
-        "q" | "esc" -> 1
-        _ ->
-          loop(fixed_id, interval_ms, color, next_feed, dict.new(), None, frame)
+        "q" | "esc" | "\u{03}" -> 1
+        _ -> loop(fixed_id, interval_ms, color, poller, dict.new(), None, frame)
       }
     _ -> {
       let all_complete = list.all(views, model.is_complete)
@@ -126,7 +127,7 @@ fn loop(
                     fixed_id,
                     interval_ms,
                     color,
-                    next_feed,
+                    poller,
                     next_prev,
                     None,
                     frame,
@@ -137,34 +138,18 @@ fn loop(
                     False -> 1
                   }
               }
-            "q" ->
+            "q" | "\u{03}" ->
               case all_complete {
                 True -> 0
                 False -> 1
               }
             "d" -> {
               apply_mark(selected, Done)
-              loop(
-                fixed_id,
-                interval_ms,
-                color,
-                next_feed,
-                next_prev,
-                None,
-                frame,
-              )
+              loop(fixed_id, interval_ms, color, poller, next_prev, None, frame)
             }
             "s" -> {
               apply_mark(selected, Skipped)
-              loop(
-                fixed_id,
-                interval_ms,
-                color,
-                next_feed,
-                next_prev,
-                None,
-                frame,
-              )
+              loop(fixed_id, interval_ms, color, poller, next_prev, None, frame)
             }
             key -> {
               let next_sel = select_badge(key, waiting, selected)
@@ -172,7 +157,7 @@ fn loop(
                 fixed_id,
                 interval_ms,
                 color,
-                next_feed,
+                poller,
                 next_prev,
                 next_sel,
                 frame,
@@ -253,37 +238,11 @@ fn collect_waiting(views: List(View)) -> List(#(String, Step)) {
   |> list.take(9)
 }
 
-fn poll_whispers(feed: WhisperFeed) -> WhisperFeed {
-  let base = envoy.get("REEDS_URL") |> result.unwrap("http://localhost:7333")
-  let url =
-    base
-    <> "/t/"
-    <> feed.prefix
-    <> "?since="
-    <> int.to_string(feed.cursor)
-    <> "&limit=500"
-  case proc.run("curl", ["-fsS", "--max-time", "2", url]) {
-    #(0, body) ->
-      case parse_whispers_page(body) {
-        Ok(#(next_since, _more, raw_rows)) -> {
-          let new_rows =
-            list.map(raw_rows, fn(r) { WhisperRow(r.0, r.1, r.2, r.3) })
-          let combined = list.append(feed.rows, new_rows)
-          let trimmed = case list.length(combined) > 200 {
-            True -> list.drop(combined, list.length(combined) - 200)
-            False -> combined
-          }
-          WhisperFeed(
-            prefix: feed.prefix,
-            cursor: next_since,
-            state: "live",
-            rows: trimmed,
-          )
-        }
-        Error(Nil) -> WhisperFeed(..feed, state: "err")
-      }
-    _ -> WhisperFeed(..feed, state: "down")
-  }
+fn snapshot_feed(pair: #(String, WhisperHandle)) -> WhisperFeed {
+  let #(prefix, handle) = pair
+  let #(state, raw_rows) = raw_whispers_snapshot(handle)
+  let rows = list.map(raw_rows, fn(r) { WhisperRow(r.0, r.1, r.2, r.3) })
+  WhisperFeed(prefix: prefix, cursor: 0, state: state, rows: rows)
 }
 
 /// Pure frame renderer for train watch (supports single pane, side-by-side split, and stacked split).
@@ -359,14 +318,22 @@ pub fn render_frame(
       |> list.map(render_line(_, width, color))
     }
   }
-  "\u{1b}[H\u{1b}[2J" <> string.join(rendered_lines, "\r\n")
+  let body =
+    rendered_lines
+    |> list.map(fn(line) { line <> "\u{1b}[K" })
+    |> string.join("\r\n")
+  "\u{1b}[H" <> body <> "\u{1b}[J"
 }
 
 fn render_padded_col(line: Line, width: Int, color: ColorMode) -> String {
   let clipped = ansi.clip_spans(line.spans, width)
   let vis = list.fold(clipped, 0, fn(acc, s) { acc + display_width(s.text) })
+  let bg = case line.selected {
+    True -> Surface
+    False -> Default
+  }
   let pad = case vis < width {
-    True -> [span(string.repeat(" ", width - vis), Default, False)]
+    True -> [Span(string.repeat(" ", width - vis), Default, bg, False, False)]
     False -> []
   }
   render_line(Line(..line, spans: list.append(clipped, pad)), width, color)

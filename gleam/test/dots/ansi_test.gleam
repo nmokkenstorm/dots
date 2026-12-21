@@ -9,6 +9,9 @@ pub fn display_width_and_truncate_test() {
   assert ansi.display_width("abc") == 3
   assert ansi.display_width("日本語") == 6
   assert ansi.display_width("a日b") == 4
+  assert ansi.display_width("✅") == 2
+  assert ansi.display_width("⚠️") == 2
+  assert ansi.display_width("󰢮") == 1
   assert ansi.truncate("日本語テスト", 5) == "日本…"
   assert ansi.truncate("short", 10) == "short"
 }

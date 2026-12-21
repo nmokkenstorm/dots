@@ -86,12 +86,29 @@ fn cmd_run_args(args: List(String)) -> Int {
   case store.resolve(maybe_id) {
     Error(err) -> die(err)
     Ok(id) -> {
+      store.install_signal_handler(fn() { mark_live_interrupted(id) })
       store.start_heartbeat(store.train_dir(id))
       case parallel {
         True -> run_parallel(id)
         False -> run_sequential(id)
       }
     }
+  }
+}
+
+fn mark_live_interrupted(id: String) -> Nil {
+  case store.read_state(id) {
+    Ok(entries) ->
+      list.each(entries, fn(pair) {
+        case { pair.1 }.status {
+          Live -> {
+            let _ = store.mark(id, pair.0, model.Fail, "interrupted")
+            Nil
+          }
+          _ -> Nil
+        }
+      })
+    Error(_) -> Nil
   }
 }
 
@@ -173,46 +190,57 @@ fn run_parallel(id: String) -> Int {
     Error(err), _ | _, Error(err) -> die(err)
     Ok(steps), Ok(entries) -> {
       let state_map = dict.from_list(entries)
-      let pending =
-        list.filter(steps, fn(s) {
-          let st =
-            dict.get(state_map, s.key)
-            |> result.map(fn(m) { m.status })
-            |> result.unwrap(Pending)
-          !model.is_finished(st)
-        })
-      let codes =
-        store.parallel_map(pending, fn(step) {
-          let _ = store.mark(id, step.key, Live, "")
-          let #(code, raw_tail) = store.run_step(step.command)
-          let status = model.status_for_exit(code)
-          let detail = case status {
-            Done -> ""
-            _ -> model.clean(raw_tail, 200)
-          }
-          let _ = store.mark(id, step.key, status, detail)
-          code
-        })
-      let failed = list.find(codes, fn(c) { c != 0 && c != model.ex_tempfail })
-      case failed {
-        Ok(code) -> {
-          io.println_error(
-            "train "
-            <> id
-            <> ": a step failed (exit "
-            <> int.to_string(code)
-            <> ")",
+      case list.find(steps, fn(s) { !dict.has_key(state_map, s.key) }) {
+        Ok(missing) ->
+          die(
+            "step "
+            <> missing.key
+            <> " is in the plan but not in state; was the plan edited?",
           )
-          code
-        }
-        Error(Nil) ->
-          case list.contains(codes, model.ex_tempfail) {
-            True -> {
-              io.println("train " <> id <> ": steps handed to a human")
-              model.ex_tempfail
+        Error(Nil) -> {
+          let pending =
+            list.filter(steps, fn(s) {
+              let st =
+                dict.get(state_map, s.key)
+                |> result.map(fn(m) { m.status })
+                |> result.unwrap(Pending)
+              !model.is_finished(st)
+            })
+          let codes =
+            store.parallel_map(pending, fn(step) {
+              let _ = store.mark(id, step.key, Live, "")
+              let #(code, raw_tail) = store.run_step(step.command)
+              let status = model.status_for_exit(code)
+              let detail = case status {
+                Done -> ""
+                _ -> model.clean(raw_tail, 200)
+              }
+              let _ = store.mark(id, step.key, status, detail)
+              code
+            })
+          let failed =
+            list.find(codes, fn(c) { c != 0 && c != model.ex_tempfail })
+          case failed {
+            Ok(code) -> {
+              io.println_error(
+                "train "
+                <> id
+                <> ": a step failed (exit "
+                <> int.to_string(code)
+                <> ")",
+              )
+              code
             }
-            False -> store.publish_arrival(id, list.length(steps))
+            Error(Nil) ->
+              case list.contains(codes, model.ex_tempfail) {
+                True -> {
+                  io.println("train " <> id <> ": steps handed to a human")
+                  model.ex_tempfail
+                }
+                False -> store.publish_arrival(id, list.length(steps))
+              }
           }
+        }
       }
     }
   }
@@ -223,44 +251,59 @@ fn cmd_watch_args(args: List(String)) -> Int {
     envoy.get("TRAIN_WATCH_INTERVAL")
     |> result.try(parse_interval_ms)
     |> result.unwrap(2000)
-  let #(maybe_id, interval_ms, whispers) =
-    parse_watch_flags(args, None, default_interval, None)
-  case maybe_id {
-    Some(id) ->
-      case store.resolve(Some(id)) {
-        Error(err) -> die(err)
-        Ok(_) -> watch.run(Some(id), interval_ms, whispers)
+  case parse_watch_flags(args, None, default_interval, None) {
+    Error(err) -> die(err)
+    Ok(#(maybe_id, interval_ms, whispers)) ->
+      case maybe_id {
+        Some(id) ->
+          case store.resolve(Some(id)) {
+            Error(err) -> die(err)
+            Ok(_) -> watch.run(Some(id), interval_ms, whispers)
+          }
+        None -> watch.run(None, interval_ms, whispers)
       }
-    None -> watch.run(None, interval_ms, whispers)
   }
 }
 
-fn parse_watch_flags(
+pub fn parse_watch_flags(
   args: List(String),
   id: Option(String),
   interval_ms: Int,
   whispers: Option(String),
-) -> #(Option(String), Int, Option(String)) {
+) -> Result(#(Option(String), Int, Option(String)), String) {
   case args {
-    [] -> #(id, interval_ms, whispers)
+    [] -> Ok(#(id, interval_ms, whispers))
+    ["--interval"] -> Error("--interval requires a numeric value")
     ["--interval", val, ..rest] ->
-      parse_watch_flags(
-        rest,
-        id,
-        parse_interval_ms(val) |> result.unwrap(interval_ms),
-        whispers,
-      )
+      case parse_interval_ms(val) {
+        Ok(ms) -> parse_watch_flags(rest, id, ms, whispers)
+        Error(Nil) -> Error("invalid --interval value: " <> val)
+      }
     ["--whispers", next, ..rest] ->
       case string.starts_with(next, "-") {
         True ->
           parse_watch_flags([next, ..rest], id, interval_ms, Some("train"))
         False -> parse_watch_flags(rest, id, interval_ms, Some(next))
       }
-    ["--whispers"] -> #(id, interval_ms, Some("train"))
-    [positional, ..rest] ->
-      case id {
-        None -> parse_watch_flags(rest, Some(positional), interval_ms, whispers)
-        Some(_) -> parse_watch_flags(rest, id, interval_ms, whispers)
+    ["--whispers"] -> Ok(#(id, interval_ms, Some("train")))
+    [flag, ..] ->
+      case string.starts_with(flag, "-") {
+        True -> Error("unknown flag: " <> flag)
+        False ->
+          case args {
+            [positional, ..rest] ->
+              case id {
+                None ->
+                  parse_watch_flags(
+                    rest,
+                    Some(positional),
+                    interval_ms,
+                    whispers,
+                  )
+                Some(_) -> Error("unexpected argument: " <> positional)
+              }
+            [] -> Ok(#(id, interval_ms, whispers))
+          }
       }
   }
 }

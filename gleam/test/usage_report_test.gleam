@@ -37,4 +37,9 @@ pub fn parse_usage_claude_and_agy_test() {
     == Ok(Usage(session_id: "", pct: Some(31), cost: Some(0.42)))
 
   assert usage_report.parse_usage(Claude, "not json") == Error(Nil)
+
+  // Explicit JSON nulls must not fail decoding
+  let null_json = "{\"session_id\":null,\"context_window\":null,\"cost\":null}"
+  assert usage_report.parse_usage(Claude, null_json)
+    == Ok(Usage(session_id: "", pct: None, cost: None))
 }

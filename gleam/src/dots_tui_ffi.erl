@@ -3,18 +3,24 @@
 
 %% Raw keys without curses: OTP 26+ can put a -noshell node's terminal in raw mode.
 %% Always restores cursor and exits alternate screen even if Callback crashes.
+%% Fails gracefully when stdin is not a TTY instead of crashing with badmatch.
 with_raw(Callback) ->
-    ok = shell:start_interactive({noshell, raw}),
-    ok = io:setopts([binary, {encoding, unicode}]),
-    Parent = self(),
-    Reader = spawn_link(fun() -> read_keys(Parent) end),
-    write(<<"\e[?1049h\e[?25l">>),
-    try
-        Callback()
-    after
-        unlink(Reader),
-        exit(Reader, kill),
-        write(<<"\e[?25h\e[?1049l">>)
+    case shell:start_interactive({noshell, raw}) of
+        ok ->
+            ok = io:setopts([binary, {encoding, unicode}]),
+            Parent = self(),
+            Reader = spawn_link(fun() -> read_keys(Parent) end),
+            write(<<"\e[?1049h\e[?25l">>),
+            try
+                Callback()
+            after
+                unlink(Reader),
+                exit(Reader, kill),
+                write(<<"\e[?25h\e[?1049l">>)
+            end;
+        _ ->
+            io:put_chars(standard_error, <<"error: not a terminal\n">>),
+            erlang:halt(1)
     end.
 
 read_keys(Parent) ->

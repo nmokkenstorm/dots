@@ -8,6 +8,7 @@ import gleam/dynamic/decode
 import gleam/io
 import gleam/json
 import gleam/list
+import gleam/option.{None}
 import gleam/string
 import simplifile
 
@@ -29,7 +30,7 @@ pub fn main() -> Nil {
   }
   let title = format_title(payload)
   let bin = pane_title_bin()
-  let _ = proc.run_status(bin, [title])
+  let _ = proc.run_status_timeout(bin, [title], 2000)
   io.println("{}")
 }
 
@@ -48,10 +49,26 @@ fn pane_title_bin() -> String {
 
 pub fn parse_payload(raw: String) -> Result(HookPayload, Nil) {
   let decoder = {
-    use event <- decode.optional_field("hookEventName", "", decode.string)
-    use input <- decode.optional_field("lastUserInput", "", decode.string)
-    use cwd <- decode.optional_field("cwd", "", decode.string)
-    decode.success(HookPayload(event, input, cwd))
+    use event <- decode.optional_field(
+      "hookEventName",
+      None,
+      decode.optional(decode.string),
+    )
+    use input <- decode.optional_field(
+      "lastUserInput",
+      None,
+      decode.optional(decode.string),
+    )
+    use cwd <- decode.optional_field(
+      "cwd",
+      None,
+      decode.optional(decode.string),
+    )
+    decode.success(HookPayload(
+      option.unwrap(event, ""),
+      option.unwrap(input, ""),
+      option.unwrap(cwd, ""),
+    ))
   }
   case json.parse(raw, decoder) {
     Ok(p) -> Ok(p)
@@ -85,8 +102,8 @@ pub fn clean_intent(text: String) -> String {
     "" -> ""
     picked ->
       picked
-      |> shorten_urls
       |> agy_title.collapse_spaces
+      |> shorten_urls
       |> strip_fillers(3)
       |> trim_trailing_punct
       |> agy_title.truncate_ellipsis(max_len)
@@ -131,16 +148,34 @@ fn is_short_log_prefix(line: String) -> Bool {
 fn shorten_urls(text: String) -> String {
   text
   |> string.split(" ")
-  |> list.map(fn(token) {
-    case
-      string.starts_with(token, "http://")
-      || string.starts_with(token, "https://")
-    {
-      True -> env.base_name(token)
-      False -> token
-    }
-  })
+  |> list.map(shorten_url_token)
   |> string.join(" ")
+}
+
+fn shorten_url_token(token: String) -> String {
+  let #(lead, rest) = peel_prefix(token, ["(", "[", "<", "\"", "'"])
+  let #(core, trail) =
+    peel_suffix(rest, [")", "]", ">", "\"", "'", ",", ".", "?", "!"])
+  case
+    string.starts_with(core, "http://") || string.starts_with(core, "https://")
+  {
+    True -> lead <> env.base_name(core) <> trail
+    False -> token
+  }
+}
+
+fn peel_prefix(text: String, chars: List(String)) -> #(String, String) {
+  case list.find(chars, string.starts_with(text, _)) {
+    Ok(ch) -> #(ch, string.drop_start(text, 1))
+    Error(Nil) -> #("", text)
+  }
+}
+
+fn peel_suffix(text: String, chars: List(String)) -> #(String, String) {
+  case list.find(chars, string.ends_with(text, _)) {
+    Ok(ch) -> #(string.drop_end(text, 1), ch)
+    Error(Nil) -> #(text, "")
+  }
 }
 
 fn strip_fillers(text: String, remaining: Int) -> String {

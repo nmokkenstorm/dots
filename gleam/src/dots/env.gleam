@@ -19,13 +19,15 @@ pub fn state_dir(override_var: String, subdir: String) -> String {
   }
 }
 
-/// Normalized temp directory without a trailing slash.
+/// Normalized temp directory without a trailing slash (preserving "/").
 pub fn temp_dir() -> String {
-  let raw =
-    envoy.get("TMPDIR") |> result.unwrap("/tmp") |> string.replace("//", "/")
-  case string.ends_with(raw, "/") {
-    True -> string.drop_end(raw, 1)
-    False -> raw
+  let raw = case envoy.get("TMPDIR") {
+    Ok(v) if v != "" -> v
+    _ -> "/tmp"
+  }
+  case trim_trailing_slashes(raw) {
+    "" -> "/"
+    clean -> clean
   }
 }
 

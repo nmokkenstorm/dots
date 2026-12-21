@@ -17,7 +17,10 @@ import train/model.{
 }
 
 @external(erlang, "train_ffi", "with_lock")
-pub fn with_lock(dir: String, callback: fn() -> a) -> a
+pub fn with_lock(
+  dir: String,
+  callback: fn() -> Result(a, String),
+) -> Result(a, String)
 
 @external(erlang, "train_ffi", "mtime")
 pub fn mtime(path: String) -> Result(Int, Nil)
@@ -27,6 +30,9 @@ pub fn now_sec() -> Int
 
 @external(erlang, "train_ffi", "stdin_is_tty")
 pub fn stdin_is_tty() -> Bool
+
+@external(erlang, "train_ffi", "install_signal_handler")
+pub fn install_signal_handler(on_interrupt: fn() -> Nil) -> Nil
 
 @external(erlang, "train_ffi", "run_step")
 pub fn run_step(command: String) -> #(Int, String)
@@ -102,21 +108,27 @@ pub fn create(
         Ok(True) -> Error("train " <> id <> " already exists")
         _ -> {
           use steps <- result.try(model.parse_plan(plan_text, "<stdin>"))
-          let _ = simplifile.create_directory_all(dir)
+          use _ <- result.try(
+            simplifile.create_directory_all(dir)
+            |> result.map_error(fn(e) {
+              "could not create train dir: " <> simplifile.describe_error(e)
+            }),
+          )
           let header = case string.trim(title) {
             "" -> id
             t -> t
           }
-          let _ = proc.atomic_write(dir <> "/title", header <> "\n")
-          let _ = proc.atomic_write(dir <> "/plan", plan_text)
+          use _ <- result.try(proc.atomic_write(dir <> "/title", header <> "\n"))
+          use _ <- result.try(proc.atomic_write(dir <> "/plan", plan_text))
           let entries = list.map(steps, fn(s) { #(s.key, Mark(Pending, "")) })
-          let _ =
-            proc.atomic_write(dir <> "/state", model.render_state(entries))
-          let _ =
-            proc.atomic_write(
-              dir <> "/summary",
-              model.format_summary(id, steps, entries) <> "\n",
-            )
+          use _ <- result.try(proc.atomic_write(
+            dir <> "/state",
+            model.render_state(entries),
+          ))
+          use _ <- result.try(proc.atomic_write(
+            dir <> "/summary",
+            model.format_summary(id, steps, entries) <> "\n",
+          ))
           Ok(list.length(steps))
         }
       }
@@ -170,13 +182,14 @@ pub fn mark(
                 False -> pair
               }
             })
-          let _ =
-            proc.atomic_write(dir <> "/state", model.render_state(updated))
-          let _ =
-            proc.atomic_write(
-              dir <> "/summary",
-              model.format_summary(id, steps, updated) <> "\n",
-            )
+          use _ <- result.try(proc.atomic_write(
+            dir <> "/state",
+            model.render_state(updated),
+          ))
+          use _ <- result.try(proc.atomic_write(
+            dir <> "/summary",
+            model.format_summary(id, steps, updated) <> "\n",
+          ))
           let label =
             list.find(steps, fn(s) { s.key == key })
             |> result.map(fn(s) { s.label })

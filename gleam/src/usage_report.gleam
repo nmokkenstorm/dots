@@ -101,22 +101,42 @@ pub fn parse_usage(kind: Kind, raw: String) -> Result(Usage, Nil) {
     Claude -> "total_cost_usd"
     Agy -> "total_usd"
   }
+  let ctx_decoder = {
+    use pct <- decode.optional_field(
+      "used_percentage",
+      None,
+      decode.optional(number_decoder()),
+    )
+    decode.success(pct)
+  }
+  let cost_decoder = {
+    use cost <- decode.optional_field(
+      cost_field,
+      None,
+      decode.optional(number_decoder()),
+    )
+    decode.success(cost)
+  }
   let decoder = {
-    use session_id <- decode.optional_field("session_id", "", decode.string)
-    use pct <- decode.then(decode.optionally_at(
-      ["context_window", "used_percentage"],
+    use session_id <- decode.optional_field(
+      "session_id",
       None,
-      decode.optional(number_decoder()),
-    ))
-    use cost <- decode.then(decode.optionally_at(
-      ["cost", cost_field],
+      decode.optional(decode.string),
+    )
+    use ctx <- decode.optional_field(
+      "context_window",
       None,
-      decode.optional(number_decoder()),
-    ))
+      decode.optional(ctx_decoder),
+    )
+    use cost <- decode.optional_field(
+      "cost",
+      None,
+      decode.optional(cost_decoder),
+    )
     decode.success(Usage(
-      session_id: session_id,
-      pct: option.map(pct, float.truncate),
-      cost: cost,
+      session_id: option.unwrap(session_id, ""),
+      pct: option.flatten(ctx) |> option.map(float.truncate),
+      cost: option.flatten(cost),
     ))
   }
   json.parse(raw, decoder) |> result.replace_error(Nil)
