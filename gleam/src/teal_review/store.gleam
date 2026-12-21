@@ -1,5 +1,6 @@
 //// Held-play queue decisions, locked review.jsonl mutations, config.json allow/deny, and open_command.
 
+import dots/atproto
 import dots/env
 import dots/proc
 import envoy
@@ -129,11 +130,17 @@ pub fn open_url(url: String) -> Result(String, String) {
 pub fn carry_out(
   state_dir: String,
   decision: Decision,
-  publish: fn(Row) -> Bool,
+  publish: fn(Row) -> Result(Nil, String),
   remember: fn(String, List(String)) -> Nil,
 ) -> String {
-  let failed = list.filter(decision.publish, fn(r) { !publish(r) })
-  let failed_lines = list.map(failed, fn(r) { r.line })
+  let failed =
+    list.filter_map(decision.publish, fn(r) {
+      case publish(r) {
+        Ok(Nil) -> Error(Nil)
+        Error(reason) -> Ok(#(r, reason))
+      }
+    })
+  let failed_lines = list.map(failed, fn(pair) { pair.0.line })
   let done =
     list.append(decision.publish, decision.drop)
     |> list.filter(fn(r) { !list.contains(failed_lines, r.line) })
@@ -153,11 +160,13 @@ pub fn carry_out(
   let base = verb <> " " <> int.to_string(list.length(done))
   case failed {
     [] -> base
-    _ ->
+    [#(_, reason), ..] ->
       base
       <> ", "
       <> int.to_string(list.length(failed))
-      <> " failed to publish and stay held"
+      <> " failed to publish ("
+      <> reason
+      <> ")"
   }
 }
 
@@ -212,10 +221,31 @@ pub fn attach_origin(state_dir: String, target: Row, url: String) -> Bool {
   }
 }
 
+pub fn oauth_session_path() -> String {
+  let home = envoy.get("HOME") |> result.unwrap("")
+  envoy.get("TEAL_NOW_OAUTH")
+  |> result.unwrap(home <> "/.config/teal-now/oauth.json")
+}
+
+/// Publish a held play record to teal.fm: uses native ATProto OAuth when logged in, else falls back to `goat`.
+pub fn publish_play(r: Row) -> Result(Nil, String) {
+  let oauth_path = oauth_session_path()
+  case simplifile.is_file(oauth_path) {
+    Ok(True) ->
+      case proc.json_extract_record(r.line) {
+        Error(Nil) -> Error("missing record payload in held row")
+        Ok(record_json) ->
+          atproto.create_record(oauth_path, "fm.teal.feed.play", record_json)
+          |> result.replace(Nil)
+      }
+    _ -> publish_via_goat(r)
+  }
+}
+
 /// Publish a held play record to teal.fm via `goat record create --no-validate`.
-pub fn publish_via_goat(r: Row) -> Bool {
+pub fn publish_via_goat(r: Row) -> Result(Nil, String) {
   case proc.json_extract_record(r.line) {
-    Error(Nil) -> False
+    Error(Nil) -> Error("missing record payload in held row")
     Ok(record_json) -> {
       let file =
         env.temp_dir()
@@ -224,8 +254,8 @@ pub fn publish_via_goat(r: Row) -> Bool {
         <> "-"
         <> int.to_string(int.absolute_value(unique()))
         <> ".json"
-      let ok = case simplifile.write(file, record_json) {
-        Error(_) -> False
+      let outcome = case simplifile.write(file, record_json) {
+        Error(err) -> Error(simplifile.describe_error(err))
         Ok(Nil) -> {
           let sh_args = [
             "-c",
@@ -237,13 +267,21 @@ pub fn publish_via_goat(r: Row) -> Bool {
             "--no-validate",
           ]
           case proc.run("sh", sh_args) {
-            #(0, _) -> True
-            _ -> False
+            #(0, _) -> Ok(Nil)
+            #(code, out) ->
+              Error(
+                "goat exited "
+                <> int.to_string(code)
+                <> case string.trim(out) {
+                  "" -> ""
+                  msg -> ": " <> msg
+                },
+              )
           }
         }
       }
       let _ = simplifile.delete(file)
-      ok
+      outcome
     }
   }
 }

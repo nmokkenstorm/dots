@@ -66,12 +66,8 @@ pub fn carry_out(command: Command, item: Item) -> String {
         Reject(rem) -> #(False, rem)
       }
       let plan = store.decide(queue.targets(item), approve, remember)
-      store.carry_out(
-        state_dir(),
-        plan,
-        store.publish_via_goat,
-        store.remember_artists,
-      )
+      let dir = state_dir()
+      store.carry_out(dir, plan, store.publish_play, store.remember_artists)
     }
     Open -> open_item(item)
     Quit -> ""

@@ -66,13 +66,23 @@ pub fn carry_out_keeps_failed_publishes_and_removes_succeeded_test() {
   let sweeps = make_row("Bloom", "Sweeps")
   let plan = store.decide([desh, sweeps], True, True)
   let outcome =
-    store.carry_out(dir, plan, fn(r) { r.track != "Bloom" }, fn(_, _) { Nil })
-  assert outcome == "approved 1, 1 failed to publish and stay held"
+    store.carry_out(
+      dir,
+      plan,
+      fn(r) {
+        case r.track != "Bloom" {
+          True -> Ok(Nil)
+          False -> Error("pds rejected")
+        }
+      },
+      fn(_, _) { Nil },
+    )
+  assert outcome == "approved 1, 1 failed to publish (pds rejected)"
   assert string.contains(
     store.carry_out(
       dir,
       store.decide([desh], False, False),
-      fn(_) { True },
+      fn(_) { Ok(Nil) },
       fn(_, _) { Nil },
     ),
     "rejected 1",

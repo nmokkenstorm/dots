@@ -1,7 +1,10 @@
 //// The teal-now review pane & CLI: keyboard-driven decisions, list/approve/reject, and thumbnail prefetch.
 
 import argv
+import atproto_core/did
+import atproto_core/oauth/session
 import dots/ansi
+import dots/atproto
 import dots/proc
 import gleam/int
 import gleam/io
@@ -19,8 +22,16 @@ import teal_review/term
 
 const refresh_ms = 2000
 
+pub const oauth_scope =
+  "atproto repo:fm.teal.feed.play?action=create&action=update repo:fm.teal.actor.status?action=create&action=update"
+
 pub fn main() -> Nil {
   case argv.load().arguments {
+    ["login"] -> {
+      io.println_error("usage: teal-now review login <handle>")
+      proc.halt(1)
+    }
+    ["login", handle] -> run_login(handle)
     ["list"] -> run_list()
     ["open", url] -> {
       let _ = store.open_url(url)
@@ -39,6 +50,47 @@ pub fn main() -> Nil {
       run_prefetch(rows, False)
     }
     _ -> run_tui()
+  }
+}
+
+fn run_login(handle: String) -> Nil {
+  io.println("starting ATProto OAuth login for " <> handle <> "...")
+  let open = fn(url) {
+    io.println("authorize in your browser:\n" <> url)
+    case store.open_url(url) {
+      Ok(_) -> Ok(Nil)
+      Error(err) -> {
+        io.println_error(
+          "could not launch browser ("
+          <> err
+          <> "); open the URL above manually",
+        )
+        Ok(Nil)
+      }
+    }
+  }
+  case atproto.login(handle, oauth_scope, open) {
+    Error(err) -> {
+      io.println_error("teal-review login failed: " <> err)
+      proc.halt(1)
+    }
+    Ok(stored) -> {
+      let path = store.oauth_session_path()
+      case atproto.save_session(path, stored) {
+        Error(err) -> {
+          io.println_error("failed to save session: " <> err)
+          proc.halt(1)
+        }
+        Ok(Nil) ->
+          io.println(
+            "logged in as "
+            <> did.to_string(session.did(stored.session))
+            <> " (saved to "
+            <> path
+            <> ")",
+          )
+      }
+    }
   }
 }
 
@@ -72,16 +124,17 @@ fn run_cli_decide(index_str: String, approve: Bool, remember: Bool) -> Nil {
       case list.drop(held, n - 1) |> list.first {
         Ok(target) -> {
           let plan = store.decide([target], approve, remember)
+          let dir = client.state_dir()
           let outcome =
             store.carry_out(
-              client.state_dir(),
+              dir,
               plan,
-              store.publish_via_goat,
+              store.publish_play,
               store.remember_artists,
             )
           case string.contains(outcome, "failed") {
             True -> {
-              io.println_error("teal-now: publish failed for " <> target.track)
+              io.println_error("teal-now: " <> outcome)
               proc.halt(1)
             }
             False -> {
