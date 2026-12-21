@@ -1,9 +1,13 @@
 -module(dots_proc_ffi).
+-include_lib("kernel/include/file.hrl").
 -export([
     run/2,
     run_output/2,
     run_status/2,
     run_status_timeout/3,
+    spawn_detached/2,
+    with_lock/2,
+    reeds_pub/4,
     pid/0,
     halt/1,
     read_stdin/0,
@@ -11,7 +15,10 @@
     today_iso/0,
     atomic_write/2,
     format_fixed/2,
-    extract_json_object/2
+    extract_json_object/2,
+    json_update_list/3,
+    json_set_record_origin/2,
+    json_extract_record/1
 ]).
 
 pid() -> unicode:characters_to_binary(os:getpid()).
@@ -146,3 +153,111 @@ flush_port(Port) ->
 
 fmt_err(Reason) ->
     unicode:characters_to_binary(io_lib:format("~p", [Reason])).
+
+%% Spawn a GUI/detached command without waiting for it to exit.
+spawn_detached(Name, Args) ->
+    case find_bin(unicode:characters_to_list(Name)) of
+        false -> {error, <<"not found">>};
+        Path ->
+            _ = open_port({spawn_executable, Path}, [{args, Args}]),
+            {ok, nil}
+    end.
+
+%% Atomic mkdir lock with retry cap and TOCTOU-safe stale reclaim.
+with_lock(DirBin, Callback) ->
+    LockDir = unicode:characters_to_list(DirBin) ++ "/.lock",
+    case filelib:ensure_dir(LockDir) of
+        ok ->
+            case acquire_lock(LockDir, 0) of
+                ok ->
+                    try
+                        Callback()
+                    after
+                        _ = file:del_dir(LockDir)
+                    end;
+                {error, Reason} -> {error, Reason}
+            end;
+        {error, Reason} ->
+            {error, fmt_err(Reason)}
+    end.
+
+acquire_lock(_LockDir, Attempts) when Attempts >= 500 ->
+    {error, <<"lock timeout">>};
+acquire_lock(LockDir, Attempts) ->
+    case file:make_dir(LockDir) of
+        ok -> ok;
+        {error, eexist} ->
+            case file:read_file_info(LockDir, [{time, posix}]) of
+                {ok, #file_info{mtime = T}} when Attempts > 5 ->
+                    case erlang:system_time(second) - T > 30 of
+                        true ->
+                            Nonce = os:getpid() ++ "." ++ integer_to_list(erlang:unique_integer([positive])),
+                            Stale = LockDir ++ ".stale." ++ Nonce,
+                            case file:rename(LockDir, Stale) of
+                                ok -> _ = file:del_dir(Stale);
+                                _ -> ok
+                            end;
+                        false -> ok
+                    end;
+                _ -> ok
+            end,
+            timer:sleep(10),
+            acquire_lock(LockDir, Attempts + 1);
+        {error, Reason} ->
+            {error, fmt_err(Reason)}
+    end.
+
+reeds_pub(TopicBin, BodyBin, KindBin, SenderBin) ->
+    case find_bin("reeds") of
+        false -> nil;
+        Path ->
+            Port = open_port(
+                {spawn_executable, Path},
+                [{args, [<<"pub">>, TopicBin, BodyBin, KindBin]},
+                 {env, [{"REEDS_SENDER", unicode:characters_to_list(SenderBin)}]},
+                 exit_status, stderr_to_stdout, binary]
+            ),
+            Deadline = erlang:monotonic_time(millisecond) + 5000,
+            _ = collect(Port, [], Deadline),
+            nil
+    end.
+
+%% Update a JSON object's string-list field (e.g. "allow"/"deny" in teal-now config.json), preserving all other keys.
+json_update_list(RawBin, KeyBin, AddItems) ->
+    Base = try
+        case json:decode(RawBin) of
+            M when is_map(M) -> M;
+            _ -> #{}
+        end
+    catch _:_ -> #{}
+    end,
+    Existing = case maps:get(KeyBin, Base, []) of
+        L when is_list(L) -> L;
+        _ -> []
+    end,
+    Updated = lists:foldl(fun(Item, Acc) ->
+        case Item =/= <<>> andalso not lists:member(Item, Acc) of
+            true -> Acc ++ [Item];
+            false -> Acc
+        end
+    end, Existing, AddItems),
+    iolist_to_binary([json:encode(Base#{KeyBin => Updated}), <<"\n">>]).
+
+%% Attach record.originUri to a held row JSON line unless a non-empty originUri is already set.
+json_set_record_origin(RowBin, UrlBin) ->
+    try
+        Row = json:decode(RowBin),
+        Rec = maps:get(<<"record">>, Row, #{}),
+        Existing = maps:get(<<"originUri">>, Rec, <<>>),
+        case is_binary(Existing) andalso string:trim(Existing) =/= <<>> of
+            true -> {error, nil};
+            false ->
+                Updated = Row#{<<"record">> => Rec#{<<"originUri">> => UrlBin}},
+                {ok, iolist_to_binary(json:encode(Updated))}
+        end
+    catch _:_ -> {error, nil}
+    end.
+
+%% Extract the serialized "record" sub-object from a held row JSON line.
+json_extract_record(RowBin) ->
+    extract_json_object(RowBin, <<"record">>).

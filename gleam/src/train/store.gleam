@@ -16,11 +16,12 @@ import train/model.{
   type Mark, type Status, type Step, type View, Live, Mark, Pending, View,
 }
 
-@external(erlang, "train_ffi", "with_lock")
 pub fn with_lock(
   dir: String,
   callback: fn() -> Result(a, String),
-) -> Result(a, String)
+) -> Result(a, String) {
+  proc.with_lock(dir, callback)
+}
 
 @external(erlang, "train_ffi", "mtime")
 pub fn mtime(path: String) -> Result(Int, Nil)
@@ -43,13 +44,14 @@ pub fn start_heartbeat(dir: String) -> Nil
 @external(erlang, "train_ffi", "parallel_map")
 pub fn parallel_map(items: List(a), fun: fn(a) -> b) -> List(b)
 
-@external(erlang, "train_ffi", "reeds_pub")
 fn raw_reeds_pub(
   topic: String,
   body: String,
   kind: String,
   sender: String,
-) -> Nil
+) -> Nil {
+  proc.reeds_pub(topic, body, kind, sender)
+}
 
 pub fn root_dir() -> String {
   env.state_dir("TRAIN_ROOT", "train")

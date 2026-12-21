@@ -77,7 +77,6 @@ def load_sibling(name):
 
 
 tracklist = load_sibling("teal-tracklist")
-review_queue = load_sibling("teal-review")
 launchd = load_sibling("teal-launchd")
 atomic = load_sibling("teal-atomic")
 CONFIG = Path(os.environ.get("TEAL_NOW_CONFIG", Path.home() / ".config/teal-now/config.json"))
@@ -846,63 +845,41 @@ def run(dry_run_flag):
         stream.terminate()
 
 
+class ReviewQueue:
+    """Minimal daemon-side appender for review.jsonl; review UI and decisions live in Gleam (teal-review-pane)."""
+
+    def __init__(self, path, nudge=None):
+        self.path = path
+        self.nudge = nudge or self._reeds_nudge
+
+    def _reeds_nudge(self, count):
+        body = json.dumps({"held": count, "msg": f"{count} teal plays held for review" if count else "review queue empty"})
+        try:
+            subprocess.run(["reeds", "pub", "teal.review", body, "needs-user" if count else "done"],
+                           capture_output=True, timeout=5, env={**os.environ, "REEDS_SENDER": "teal-now"})
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    def read(self):
+        return [json.loads(line) for line in self.path.read_text().splitlines() if line.strip()] if self.path.exists() else []
+
+    def append(self, row):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.open("a") as handle:
+            handle.write(json.dumps(row) + "\n")
+        self.nudge(len(self.read()))
+
+
 def queue_of():
-    return review_queue.Queue(REVIEW, write=lambda path, text: WRITE(path, text))
-
-
-def review_list(queue):
-    held = queue.read()
-    for index, row in enumerate(held, 1):
-        record = row["record"]
-        artists = ", ".join(a["artistName"] for a in record.get("artists", []))
-        print(f"{index:>3}  {record['trackName']}  ·  {artists}  ({row['reason']}, {record['playedTime']})")
-    print(f"{len(held)} held" if held else "nothing held")
-
-
-def review_pane():
-    """The Gleam pane, when it is built; a plain listing otherwise or when nobody is at a terminal."""
-    pane = Path(__file__).resolve().parent / "teal-review-pane"
-    if sys.stdout.isatty() and pane.exists():
-        os.execv(str(pane), [str(pane)])
-    review_list(queue_of())
-
-
-def review_prefetch():
-    pane = Path(__file__).resolve().parent / "teal-review-pane"
-    if not pane.exists():
-        sys.exit("teal-now: teal-review-pane not found")
-    os.execv(str(pane), [str(pane), "prefetch"])
+    return ReviewQueue(REVIEW)
 
 
 def review(argv):
-    queue = queue_of()
-    if not argv:
-        return review_pane()
-    if argv[0] == "list":
-        return review_list(queue)
-    if argv[0] == "prefetch":
-        return review_prefetch()
-    if argv[0] == "attach-origin" and len(argv) == 2:
-        row = json.load(sys.stdin)
-        if (row.get("record", {}).get("originUri") or "").strip():
-            return print("unchanged")
-        updated = {**row, "record": {**row["record"], "originUri": argv[1]}}
-        return print("enriched" if queue.replace(row, updated) else "unchanged")
-    if argv[0] == "open" and len(argv) == 2:
-        command = review_queue.open_command(review_queue.load_settings().open_command, argv[1])
-        subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-        return None
-    if argv[0] == "decide" and len(argv) >= 2 and argv[1] in ("approve", "reject"):
-        rows = tuple(json.load(sys.stdin))
-        decision = review_queue.decide(rows, argv[1] == "approve", "--remember" in argv)
-        return print(review_queue.carry_out(queue, decision, write_play, remember))
-    action, index = argv[0], int(argv[1]) - 1
-    row = queue.read()[index]
-    decision = review_queue.decide((row,), action == "approve", "--allow" in argv or "--deny" in argv)
-    outcome = review_queue.carry_out(queue, decision, write_play, remember)
-    if "failed" in outcome:
-        sys.exit(f"teal-now: publish failed for {row['record']['trackName']}")
-    print(f"{action}d: {row['record']['trackName']}")
+    pane = Path(__file__).resolve().parent / "teal-review-pane"
+    if not pane.exists():
+        sys.exit("teal-now: teal-review-pane not found")
+    args = argv if (argv or sys.stdout.isatty()) else ["list"]
+    os.execv(str(pane), [str(pane), *args])
 
 
 def launchctl(args):

@@ -1,13 +1,10 @@
-//// IO boundary for teal-now: reading review.jsonl, caching thumbnails, and running review subcommands.
+//// IO boundary for teal-review: reading review.jsonl, caching thumbnails, and executing review actions in-process.
 
 import dots/ansi.{type ColorMode}
 import dots/env
-import dots/proc
 import dots/tmux
 import envoy
 import gleam/bit_array
-import gleam/int
-import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
@@ -21,6 +18,7 @@ import teal_review/input.{
 }
 import teal_review/queue.{type Item, MixHeader, Play}
 import teal_review/row.{type Row}
+import teal_review/store
 import teal_review/term
 
 pub fn state_dir() -> String {
@@ -56,20 +54,24 @@ pub fn load_art(item: Option(Item), mode: ImageMode) -> Option(Art) {
   }
 }
 
-pub fn attach_origin(row: Row, url: String) -> Bool {
-  case with_stdin_json(row.line, ["review", "attach-origin", url]) {
-    Ok("enriched") -> True
-    _ -> False
-  }
+pub fn attach_origin(r: Row, url: String) -> Bool {
+  store.attach_origin(state_dir(), r, url)
 }
 
 pub fn carry_out(command: Command, item: Item) -> String {
   case command {
     Decide(decision) -> {
-      let rows = queue.targets(item)
-      let payload =
-        "[" <> string.join(list.map(rows, fn(r) { r.line }), ",") <> "]"
-      with_stdin_json(payload, decision_args(decision)) |> unwrap_message
+      let #(approve, remember) = case decision {
+        Approve(rem) -> #(True, rem)
+        Reject(rem) -> #(False, rem)
+      }
+      let plan = store.decide(queue.targets(item), approve, remember)
+      store.carry_out(
+        state_dir(),
+        plan,
+        store.publish_via_goat,
+        store.remember_artists,
+      )
     }
     Open -> open_item(item)
     Quit -> ""
@@ -92,8 +94,7 @@ fn thumb_source(item: Item) -> Option(ThumbSource) {
     Some(id) -> Some(VideoId(id))
     None -> {
       let query = case item {
-        Play(row) ->
-          string.trim(row.track <> " " <> string.join(row.artists, " "))
+        Play(r) -> string.trim(r.track <> " " <> string.join(r.artists, " "))
         MixHeader(mix, _) -> string.trim(mix.title)
       }
       case query {
@@ -153,64 +154,9 @@ fn load_cached_or_fetch(source: ThumbSource, mode: ImageMode) -> Option(Art) {
 fn open_item(item: Item) -> String {
   case queue.url_of(item) {
     Some(url) ->
-      teal_now(["review", "open", url])
-      |> result.replace("opened " <> url)
-      |> unwrap_message
+      case store.open_url(url) {
+        Ok(msg) | Error(msg) -> msg
+      }
     None -> "nothing to open for this play"
   }
 }
-
-/// Stage JSON to a PID-scoped temp file and pass via argv so shell quoting cannot break.
-fn with_stdin_json(
-  payload: String,
-  args: List(String),
-) -> Result(String, String) {
-  let file =
-    env.temp_dir()
-    <> "/teal-review-"
-    <> proc.pid()
-    <> "-"
-    <> int.to_string(int.absolute_value(unique()))
-    <> ".json"
-  let outcome = case simplifile.write(file, payload) {
-    Error(error) ->
-      Error("could not stage payload: " <> simplifile.describe_error(error))
-    Ok(Nil) -> {
-      let sh_args = [
-        "-c",
-        "file=\"$1\"; bin=\"$2\"; shift 2; exec \"$bin\" \"$@\" < \"$file\"",
-        "_",
-        file,
-        teal_now_bin(),
-        ..args
-      ]
-      run_checked("sh", sh_args)
-    }
-  }
-  let _ = simplifile.delete(file)
-  outcome
-}
-
-fn teal_now(args: List(String)) -> Result(String, String) {
-  run_checked(teal_now_bin(), args)
-}
-
-fn run_checked(bin: String, args: List(String)) -> Result(String, String) {
-  case proc.run(bin, args) {
-    #(0, output) -> Ok(string.trim(output))
-    #(_, output) -> Error("teal-now: " <> string.trim(output))
-  }
-}
-
-fn unwrap_message(outcome: Result(String, String)) -> String {
-  case outcome {
-    Ok(text) | Error(text) -> text
-  }
-}
-
-fn teal_now_bin() -> String {
-  envoy.get("TEAL_NOW_BIN") |> result.unwrap("teal-now")
-}
-
-@external(erlang, "erlang", "unique_integer")
-fn unique() -> Int

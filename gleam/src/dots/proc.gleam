@@ -16,6 +16,42 @@ pub fn run_status_timeout(
   timeout_ms: Int,
 ) -> Int
 
+@external(erlang, "dots_proc_ffi", "spawn_detached")
+pub fn spawn_detached(
+  executable: String,
+  args: List(String),
+) -> Result(Nil, String)
+
+@external(erlang, "dots_proc_ffi", "with_lock")
+pub fn with_lock(
+  dir: String,
+  callback: fn() -> Result(a, String),
+) -> Result(a, String)
+
+@external(erlang, "dots_proc_ffi", "reeds_pub")
+pub fn reeds_pub(
+  topic: String,
+  body: String,
+  kind: String,
+  sender: String,
+) -> Nil
+
+@external(erlang, "dots_proc_ffi", "json_update_list")
+pub fn json_update_list(
+  raw_json: String,
+  key: String,
+  add_items: List(String),
+) -> String
+
+@external(erlang, "dots_proc_ffi", "json_set_record_origin")
+pub fn json_set_record_origin(
+  row_json: String,
+  url: String,
+) -> Result(String, Nil)
+
+@external(erlang, "dots_proc_ffi", "json_extract_record")
+pub fn json_extract_record(row_json: String) -> Result(String, Nil)
+
 @external(erlang, "dots_proc_ffi", "pid")
 pub fn pid() -> String
 

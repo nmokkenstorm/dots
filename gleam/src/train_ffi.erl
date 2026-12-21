@@ -1,7 +1,6 @@
 -module(train_ffi).
 -behaviour(gen_event).
 -export([
-    with_lock/2,
     mtime/1,
     touch/1,
     now_sec/0,
@@ -11,7 +10,6 @@
     start_heartbeat/1,
     parallel_map/2,
     format_hms_ms/1,
-    reeds_pub/4,
     start_whispers/2,
     whispers_snapshot/1,
     parse_whispers_page/1,
@@ -24,51 +22,6 @@
 ]).
 
 -include_lib("kernel/include/file.hrl").
-
-%% Atomic mkdir lock with retry cap, proper error propagation, and TOCTOU-safe stale reclaim.
-with_lock(DirBin, Callback) ->
-    LockDir = unicode:characters_to_list(DirBin) ++ "/.lock",
-    case filelib:ensure_dir(LockDir) of
-        ok ->
-            case acquire_lock(LockDir, 0) of
-                ok ->
-                    try
-                        Callback()
-                    after
-                        _ = file:del_dir(LockDir)
-                    end;
-                {error, Reason} -> {error, Reason}
-            end;
-        {error, Reason} ->
-            {error, fmt_err(Reason)}
-    end.
-
-acquire_lock(_LockDir, Attempts) when Attempts >= 500 ->
-    {error, <<"lock timeout">>};
-acquire_lock(LockDir, Attempts) ->
-    case file:make_dir(LockDir) of
-        ok -> ok;
-        {error, eexist} ->
-            case mtime_list(LockDir) of
-                {ok, T} when Attempts > 5 ->
-                    case erlang:system_time(second) - T > 30 of
-                        true ->
-                            %% Atomic rename avoids TOCTOU race where two processes delete a fresh lock.
-                            Nonce = os:getpid() ++ "." ++ integer_to_list(erlang:unique_integer([positive])),
-                            Stale = LockDir ++ ".stale." ++ Nonce,
-                            case file:rename(LockDir, Stale) of
-                                ok -> _ = file:del_dir(Stale);
-                                _ -> ok
-                            end;
-                        false -> ok
-                    end;
-                _ -> ok
-            end,
-            timer:sleep(10),
-            acquire_lock(LockDir, Attempts + 1);
-        {error, Reason} ->
-            {error, fmt_err(Reason)}
-    end.
 
 mtime(PathBin) -> mtime_list(unicode:characters_to_list(PathBin)).
 
@@ -239,30 +192,6 @@ format_hms_ms(Ms) ->
     {_, {H, M, S}} = calendar:system_time_to_local_time(Secs, second),
     unicode:characters_to_binary(io_lib:format("~2..0B:~2..0B:~2..0B", [H, M, S])).
 
-reeds_pub(TopicBin, BodyBin, KindBin, SenderBin) ->
-    case os:find_executable("reeds") of
-        false -> nil;
-        Path ->
-            Port = open_port(
-                {spawn_executable, Path},
-                [{args, [<<"pub">>, TopicBin, BodyBin, KindBin]},
-                 {env, [{"REEDS_SENDER", unicode:characters_to_list(SenderBin)}]},
-                 exit_status, stderr_to_stdout, binary]
-            ),
-            Deadline = erlang:monotonic_time(millisecond) + 5000,
-            drain_port(Port, Deadline),
-            nil
-    end.
-
-drain_port(Port, Deadline) ->
-    Remaining = max(0, Deadline - erlang:monotonic_time(millisecond)),
-    receive
-        {Port, {data, _}} -> drain_port(Port, Deadline);
-        {Port, {exit_status, _}} -> ok
-    after Remaining ->
-        try port_close(Port) catch _:_ -> ok end
-    end.
-
 %% Background reeds whisper poller so watch never blocks on keypresses.
 start_whispers(PrefixBin, IntervalMs) ->
     Tid = ets:new(train_whispers, [public, set]),
@@ -348,5 +277,3 @@ parse_whispers_page(RawBin) ->
 
 to_bin(V) when is_binary(V) -> V;
 to_bin(V) -> unicode:characters_to_binary(io_lib:format("~p", [V])).
-
-fmt_err(Reason) -> unicode:characters_to_binary(io_lib:format("~p", [Reason])).

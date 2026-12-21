@@ -413,7 +413,7 @@ class FullDisk(unittest.TestCase):
         logger = mock.patch.object(tn, "log", self.lines.append)
         logger.start()
         self.addCleanup(logger.stop)
-        queue = mock.patch.object(tn, "queue_of", lambda: tn.review_queue.Queue(tn.REVIEW, nudge=lambda count: None))
+        queue = mock.patch.object(tn, "queue_of", lambda: tn.ReviewQueue(tn.REVIEW, nudge=lambda count: None))
         queue.start()
         self.addCleanup(queue.stop)
         tn.UNSAVED.clear()
