@@ -5,6 +5,8 @@ import dots/ansi.{
   Muted, Pine, Span, Subtle, Surface, Text, dim, display_width, plain,
   render_line, rule, sanitize, span,
 }
+import dots/reeds
+import dots/time
 import dots/tui.{type Size}
 import gleam/dict.{type Dict}
 import gleam/int
@@ -30,21 +32,25 @@ pub type WhisperFeed {
   )
 }
 
-type WhisperHandle
+type WhisperHandle =
+  reeds.WhisperStore
 
 type Badge =
   #(String, String)
 
-@external(erlang, "train_ffi", "format_hms_ms")
-fn format_hms_ms(ms: Int) -> String
+fn format_hms_ms(ms: Int) -> String {
+  time.format_hms_ms(ms)
+}
 
-@external(erlang, "train_ffi", "start_whispers")
-fn start_whispers(prefix: String, interval_ms: Int) -> WhisperHandle
+fn start_whispers(prefix: String, interval_ms: Int) -> WhisperHandle {
+  reeds.start_whispers(prefix, interval_ms)
+}
 
-@external(erlang, "train_ffi", "whispers_snapshot")
 fn raw_whispers_snapshot(
   handle: WhisperHandle,
-) -> #(String, List(#(Int, String, String, String)))
+) -> #(String, List(#(Int, String, String, String))) {
+  reeds.whispers_snapshot(handle)
+}
 
 pub fn run(
   fixed_id: Option(String),

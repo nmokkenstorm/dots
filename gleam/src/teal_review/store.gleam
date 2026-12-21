@@ -3,6 +3,7 @@
 import dots/atproto
 import dots/env
 import dots/proc
+import dots/reeds
 import envoy
 import gleam/dynamic/decode
 import gleam/int
@@ -310,7 +311,7 @@ pub fn reeds_nudge(count: Int) -> Nil {
     True -> "needs-user"
     False -> "done"
   }
-  proc.reeds_pub(reeds_topic, body, kind, "teal-now")
+  reeds.publish(reeds_topic, body, kind, "teal-now")
 }
 
 fn read_raw_lines(path: String) -> List(String) {

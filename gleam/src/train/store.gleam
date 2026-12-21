@@ -2,6 +2,9 @@
 
 import dots/env
 import dots/proc
+import dots/reeds
+import dots/time
+import dots/tui
 import envoy
 import gleam/dict
 import gleam/int
@@ -23,14 +26,17 @@ pub fn with_lock(
   proc.with_lock(dir, callback)
 }
 
-@external(erlang, "train_ffi", "mtime")
-pub fn mtime(path: String) -> Result(Int, Nil)
+pub fn mtime(path: String) -> Result(Int, Nil) {
+  proc.mtime(path)
+}
 
-@external(erlang, "train_ffi", "now_sec")
-pub fn now_sec() -> Int
+pub fn now_sec() -> Int {
+  time.now_sec()
+}
 
-@external(erlang, "train_ffi", "stdin_is_tty")
-pub fn stdin_is_tty() -> Bool
+pub fn stdin_is_tty() -> Bool {
+  tui.stdin_is_tty()
+}
 
 @external(erlang, "train_ffi", "install_signal_handler")
 pub fn install_signal_handler(on_interrupt: fn() -> Nil) -> Nil
@@ -41,8 +47,9 @@ pub fn run_step(command: String) -> #(Int, String)
 @external(erlang, "train_ffi", "start_heartbeat")
 pub fn start_heartbeat(dir: String) -> Nil
 
-@external(erlang, "train_ffi", "parallel_map")
-pub fn parallel_map(items: List(a), fun: fn(a) -> b) -> List(b)
+pub fn parallel_map(items: List(a), fun: fn(a) -> b) -> List(b) {
+  proc.parallel_map(items, fun)
+}
 
 fn raw_reeds_pub(
   topic: String,
@@ -50,7 +57,7 @@ fn raw_reeds_pub(
   kind: String,
   sender: String,
 ) -> Nil {
-  proc.reeds_pub(topic, body, kind, sender)
+  reeds.publish(topic, body, kind, sender)
 }
 
 pub fn root_dir() -> String {

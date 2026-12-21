@@ -1,5 +1,5 @@
 -module(dots_tui_ffi).
--export([with_raw/1, next_key/1, write/1, size/0, wake/1, now_hms/0, sleep_ms/1]).
+-export([with_raw/1, next_key/1, write/1, size/0, wake/1, now_hms/0, sleep_ms/1, stdin_is_tty/0]).
 
 %% Raw keys without curses: OTP 26+ can put a -noshell node's terminal in raw mode.
 %% Always restores cursor and exits alternate screen even if Callback crashes.
@@ -81,3 +81,9 @@ now_hms() ->
 sleep_ms(Ms) ->
     timer:sleep(Ms),
     nil.
+
+stdin_is_tty() ->
+    case io:columns() of
+        {ok, _} -> true;
+        _ -> false
+    end.

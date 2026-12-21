@@ -1,5 +1,6 @@
 //// Local clock reads and thumbnail fetch FFI for teal_review; raw TUI delegates to dots/tui.
 
+import dots/time as dots_time
 import dots/tui.{type Size}
 import gleam/option.{type Option}
 import teal_review/time.{type LocalTime, LocalTime}
@@ -20,24 +21,16 @@ pub fn size() -> Size {
   tui.size()
 }
 
-@external(erlang, "teal_review_ffi", "local_stamp")
-fn raw_local_stamp(
-  stamp: String,
-) -> Result(#(Int, Int, Int, Int, Int, Int, Int), Nil)
-
 pub fn local_stamp(stamp: String) -> Option(LocalTime) {
-  case raw_local_stamp(stamp) {
+  case dots_time.local_stamp(stamp) {
     Ok(#(epoch, year, month, day, hour, minute, weekday)) ->
       option.Some(LocalTime(epoch, year, month, day, hour, minute, weekday))
     Error(Nil) -> option.None
   }
 }
 
-@external(erlang, "teal_review_ffi", "now_local")
-fn raw_now_local() -> #(Int, Int, Int, Int, Int, Int, Int)
-
 pub fn now_local() -> LocalTime {
-  let #(epoch, year, month, day, hour, minute, weekday) = raw_now_local()
+  let #(epoch, year, month, day, hour, minute, weekday) = dots_time.now_local()
   LocalTime(epoch, year, month, day, hour, minute, weekday)
 }
 

@@ -26,3 +26,6 @@ pub fn now_hms() -> String
 
 @external(erlang, "dots_tui_ffi", "sleep_ms")
 pub fn sleep_ms(ms: Int) -> Nil
+
+@external(erlang, "dots_tui_ffi", "stdin_is_tty")
+pub fn stdin_is_tty() -> Bool

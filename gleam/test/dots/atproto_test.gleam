@@ -4,6 +4,7 @@ import atproto_core/oauth/session.{RefreshToken}
 import atproto_core/remote
 import atproto_core/xrpc
 import dots/atproto.{StoredSession}
+import dots/http as dots_http
 import gleam/bit_array
 import gleam/http/request
 import gleam/option.{None, Some}
@@ -12,14 +13,6 @@ import simplifile
 
 @external(erlang, "dots_atproto_ffi", "pad32")
 fn pad32(bin: BitArray) -> BitArray
-
-@external(erlang, "dots_atproto_ffi", "http_send")
-fn raw_http_send(
-  method: String,
-  url: String,
-  headers: List(#(String, String)),
-  body: BitArray,
-) -> Result(#(Int, List(#(String, String)), BitArray), #(String, String))
 
 @external(erlang, "atproto_test_ffi", "file_mode")
 fn file_mode(path: String) -> Result(Int, String)
@@ -114,7 +107,7 @@ pub fn expired_token_detection_test() {
 pub fn http_error_mapping_test() {
   // Unknown method is rejected, not silently downgraded to GET
   let assert Error(#("other", msg)) =
-    raw_http_send("bogus", "http://127.0.0.1:1/", [], <<>>)
+    dots_http.raw_send("bogus", "http://127.0.0.1:1/", [], <<>>, 1000, 1024)
   assert string.contains(msg, "unsupported http method")
 
   // Connection refused maps cleanly to xrpc.ConnectionFailed via run_effect

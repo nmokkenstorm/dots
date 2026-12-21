@@ -7,6 +7,10 @@
     run_status_timeout/3,
     spawn_detached/2,
     with_lock/2,
+    hold_lock/1,
+    probe_lock/1,
+    parallel_map/2,
+    mtime/1,
     reeds_pub/4,
     pid/0,
     halt/1,
@@ -261,3 +265,67 @@ json_set_record_origin(RowBin, UrlBin) ->
 %% Extract the serialized "record" sub-object from a held row JSON line.
 json_extract_record(RowBin) ->
     extract_json_object(RowBin, <<"record">>).
+
+mtime(PathBin) ->
+    case file:read_file_info(unicode:characters_to_list(PathBin), [{time, posix}]) of
+        {ok, #file_info{mtime = Mtime}} -> {ok, Mtime};
+        _ -> {error, nil}
+    end.
+
+%% Evaluate Fun concurrently for each element, preserving input order.
+parallel_map(Items, Fun) ->
+    Parent = self(),
+    Refs = lists:map(
+        fun(Item) ->
+            Ref = make_ref(),
+            spawn_link(fun() -> Parent ! {Ref, Fun(Item)} end),
+            Ref
+        end,
+        Items
+    ),
+    lists:map(
+        fun(Ref) ->
+            receive {Ref, Result} -> Result end
+        end,
+        Refs
+    ).
+
+%% A listening unix socket is a single-instance daemon lock: it dies with the process.
+hold_lock(PathBin) ->
+    case connect_unix(PathBin, 500) of
+        {ok, Probe} ->
+            gen_tcp:close(Probe),
+            {error, <<"already running">>};
+        {error, _} ->
+            Path = unicode:characters_to_list(PathBin),
+            _ = file:delete(Path),
+            try
+                case gen_tcp:listen(0, [binary, {active, false}, {ifaddr, {local, Path}}]) of
+                    {ok, Sock} -> {ok, Sock};
+                    {error, Reason} -> {error, unicode:characters_to_binary(io_lib:format("~p", [Reason]))}
+                end
+            catch _:CatchReason ->
+                {error, unicode:characters_to_binary(io_lib:format("~p", [CatchReason]))}
+            end
+    end.
+
+probe_lock(PathBin) ->
+    case connect_unix(PathBin, 250) of
+        {ok, Probe} ->
+            gen_tcp:close(Probe),
+            true;
+        {error, _} ->
+            false
+    end.
+
+connect_unix(PathBin, Timeout) ->
+    try
+        gen_tcp:connect(
+            {local, unicode:characters_to_list(PathBin)},
+            0,
+            [binary, {active, false}, {packet, raw}],
+            Timeout
+        )
+    catch _:_ ->
+        {error, failed}
+    end.

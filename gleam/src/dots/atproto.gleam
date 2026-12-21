@@ -11,6 +11,7 @@ import atproto_core/oauth/tokens
 import atproto_core/oauth/transport
 import atproto_core/remote
 import atproto_core/xrpc.{type TransportError}
+import dots/http as dots_http
 import dots/proc
 import gleam/bit_array
 import gleam/dynamic/decode
@@ -55,14 +56,6 @@ pub fn sha256_b64url(input: String) -> String
 
 @external(erlang, "dots_atproto_ffi", "random_b64url")
 pub fn random_b64url(bytes: Int) -> String
-
-@external(erlang, "dots_atproto_ffi", "http_send")
-fn raw_http_send(
-  method: String,
-  url: String,
-  headers: List(#(String, String)),
-  body: BitArray,
-) -> Result(#(Int, List(#(String, String)), BitArray), #(String, String))
 
 @external(erlang, "dots_atproto_ffi", "loopback_listen")
 fn loopback_listen() -> Result(#(Int, LoopbackSocket), String)
@@ -384,22 +377,19 @@ pub fn is_expired_token(err: xrpc.XrpcError) -> Bool {
 fn send_string(
   req: Request(String),
 ) -> Result(Response(String), TransportError) {
-  let bits_req = request.map(req, bit_array.from_string)
-  use resp <- result.try(send_bits(bits_req))
-  let body = bit_array.to_string(resp.body) |> result.unwrap("")
-  Ok(Response(resp.status, resp.headers, body))
+  dots_http.send_string(req) |> result.map_error(map_http_error)
 }
 
 fn send_bits(
   req: Request(BitArray),
 ) -> Result(Response(BitArray), TransportError) {
-  let method = http.method_to_string(req.method) |> string.lowercase
-  let url = uri.to_string(request.to_uri(req))
-  case raw_http_send(method, url, req.headers, req.body) {
-    Ok(#(status, headers, body)) -> Ok(Response(status, headers, body))
-    Error(#("timeout", _)) -> Error(xrpc.Timeout)
-    Error(#("connection_failed", detail)) ->
-      Error(xrpc.ConnectionFailed(detail))
-    Error(#(_, detail)) -> Error(xrpc.Other(detail))
+  dots_http.send_bits(req) |> result.map_error(map_http_error)
+}
+
+fn map_http_error(err: dots_http.HttpError) -> TransportError {
+  case err {
+    dots_http.Timeout -> xrpc.Timeout
+    dots_http.ConnectionFailed(detail) -> xrpc.ConnectionFailed(detail)
+    dots_http.Other(detail) -> xrpc.Other(detail)
   }
 }

@@ -1,18 +1,5 @@
 -module(teal_review_ffi).
--export([local_stamp/1, now_local/0, fetch_thumb/7, fetch_thumb_sync/6]).
-
-local_stamp(Stamp) ->
-    try
-        Secs = calendar:rfc3339_to_system_time(unicode:characters_to_list(Stamp), [{unit, second}]),
-        {ok, to_local_tuple(Secs)}
-    catch _:_ -> {error, nil}
-    end.
-
-now_local() -> to_local_tuple(erlang:system_time(second)).
-
-to_local_tuple(Secs) ->
-    {{Y, Mo, D}, {H, Mi, _}} = calendar:system_time_to_local_time(Secs, second),
-    {Secs, Y, Mo, D, H, Mi, calendar:day_of_the_week(Y, Mo, D)}.
+-export([fetch_thumb/7, fetch_thumb_sync/6]).
 
 fetch_thumb(KeyBin, IdBin, QueryBin, DirBin, Cols, Rows, WantPng) ->
     Key = {teal_thumb_fetched, KeyBin},
