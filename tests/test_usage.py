@@ -178,7 +178,35 @@ class UsageTests(unittest.TestCase):
                 text=True,
                 check=True,
             ).stdout.strip()
-            self.assertEqual(agy_out, "#[fg=#908caa]agy #[fg=#9ccfd8]84%#[fg=#e0def4]")
+            self.assertEqual(agy_out, "#[fg=#908caa]agy #[fg=#9ccfd8]16%#[fg=#e0def4]")
+
+            agy_compact = subprocess.run(
+                [str(BIN / "bar-usage"), "summarise-agy-compact", str(state / "agy-quota.json")],
+                env={"PATH": os.environ["PATH"], "HOME": str(tmp_path), "BAR_HOME": str(tmp_path / "bar")},
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout.strip()
+            self.assertEqual(agy_compact, "#[fg=#908caa]✦ #[fg=#9ccfd8]16%#[fg=#e0def4]")
+
+    def test_summarise_personal_compact(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp) / "personal.json"
+            cache.write_text(json.dumps({
+                "five_hour": {"utilization": 18.7},
+                "seven_day": {"utilization": 74.2},
+            }))
+            out = subprocess.run(
+                [str(BIN / "bar-usage"), "summarise-personal-compact", str(cache)],
+                env={"PATH": os.environ["PATH"], "HOME": tmp, "BAR_HOME": str(Path(tmp) / "bar")},
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout.strip()
+            self.assertEqual(
+                out,
+                "#[fg=#908caa] #[fg=#9ccfd8]18%#[fg=#6e6a86]/#[fg=#f6c177]74%#[fg=#e0def4]",
+            )
 
 
 if __name__ == "__main__":

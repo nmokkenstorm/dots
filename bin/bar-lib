@@ -19,17 +19,28 @@ bar_running() { [ -s "$BAR_PIDFILE" ] && kill -0 "$(cat "$BAR_PIDFILE")" 2>/dev/
 # refresh-client needs a named client; a daemon has none of its own.
 bar_publish() {
   tmux set -g "@bar_$BAR_NAME" "$1" 2>/dev/null || return 1
+  if [ "$#" -ge 2 ]; then
+    tmux set -g "@bar_${BAR_NAME}_compact" "$2" 2>/dev/null || true
+  fi
   tmux list-clients -F '#{client_name}' 2>/dev/null |
     while read -r c; do tmux refresh-client -S -t "$c" 2>/dev/null; done
+}
+
+bar_tick() {
+  if declare -F render_compact >/dev/null 2>&1; then
+    bar_publish "$(render)" "$(render_compact)"
+  else
+    bar_publish "$(render)"
+  fi
 }
 
 bar_on() {
   bar_running && return 0
   (
     trap '' HUP
-    trap 'bar_publish ""; rm -f "$BAR_PIDFILE"' EXIT
+    trap 'bar_publish "" ""; rm -f "$BAR_PIDFILE"' EXIT
     while tmux has-session 2>/dev/null; do
-      bar_publish "$(render)" || break
+      bar_tick || break
       sleep "$INTERVAL"
     done
   ) </dev/null >/dev/null 2>&1 &
@@ -39,7 +50,7 @@ bar_on() {
 bar_off() {
   bar_running && kill "$(cat "$BAR_PIDFILE")" 2>/dev/null
   rm -f "$BAR_PIDFILE"
-  bar_publish ""
+  bar_publish "" ""
 }
 
 bar_main() {
@@ -48,6 +59,12 @@ bar_main() {
     --off) bar_off ;;
     --toggle) bar_running && bar_off || bar_on ;;
     render) render; echo ;;
+    render-compact)
+      if declare -F render_compact >/dev/null 2>&1; then
+        render_compact; echo
+      else
+        render; echo
+      fi ;;
     *) bar_running && echo "$BAR_NAME: running (pid $(cat "$BAR_PIDFILE"))" || echo "$BAR_NAME: off" ;;
   esac
 }

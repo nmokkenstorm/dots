@@ -1,3 +1,4 @@
+import dots/ansi.{NoColor, TrueColor}
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
@@ -5,7 +6,7 @@ import teal_review/art.{HalfBlock, HalfBlockArt, Kitty, KittyArt, NoArt}
 import teal_review/fixtures
 import teal_review/queue
 import teal_review/render
-import teal_review/term.{NoColor, Size, TrueColor}
+import teal_review/term.{Size}
 import teal_review/time.{type LocalTime, LocalTime}
 
 fn now_sample() -> LocalTime {
@@ -201,13 +202,6 @@ pub fn renders_halfblock_and_kitty_art_test() {
     )
   assert string.contains(kitty_empty_art, "\u{1b}_Ga=d,d=A,q=2\u{1b}\\")
   assert !string.contains(kitty_empty_art, "a=T")
-}
-
-pub fn sanitize_and_display_width_test() {
-  assert render.sanitize("Hello\u{1b}[31m\nWorld\t!") == "Hello[31m World !"
-  assert render.display_width("abc") == 3
-  assert render.display_width("日本語") == 6
-  assert render.display_width("a日b") == 4
 }
 
 pub fn compact_reason_test() {

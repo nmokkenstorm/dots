@@ -1,6 +1,7 @@
 //// The teal-now review pane: keyboard-driven decisions on held plays, plus preemptive thumbnail prefetch.
 
 import argv
+import dots/ansi
 import gleam/io
 import gleam/list
 import gleam/option.{Some}
@@ -52,7 +53,7 @@ fn run_prefetch(rows, verbose: Bool) -> Nil {
 }
 
 fn run_tui() -> Nil {
-  let color = term.color_mode()
+  let color = ansi.color_mode()
   let img_mode = client.image_mode(color)
   term.with_raw(fn() { loop(0, "", color, img_mode, "") })
 }
@@ -60,7 +61,7 @@ fn run_tui() -> Nil {
 fn loop(
   cursor: Int,
   message: String,
-  color: term.ColorMode,
+  color: ansi.ColorMode,
   img_mode: ImageMode,
   last_frame: String,
 ) -> Nil {

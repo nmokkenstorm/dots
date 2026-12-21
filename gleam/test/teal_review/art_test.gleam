@@ -1,7 +1,7 @@
+import dots/ansi.{NoColor, TrueColor}
 import gleam/option.{None, Some}
 import gleam/string
 import teal_review/art.{HalfBlock, Kitty, NoArt}
-import teal_review/term.{NoColor, TrueColor}
 
 pub fn youtube_id_test() {
   assert art.youtube_id("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42")

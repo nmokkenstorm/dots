@@ -1,5 +1,6 @@
 //// YouTube thumbnail IDs, image protocol detection, Kitty graphics, and truecolor half-block art.
 
+import dots/ansi.{type ColorMode, NoColor, TrueColor}
 import gleam/bit_array
 import gleam/crypto
 import gleam/int
@@ -7,7 +8,6 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
-import teal_review/term.{type ColorMode, NoColor, TrueColor}
 
 pub const thumb_cols = 20
 

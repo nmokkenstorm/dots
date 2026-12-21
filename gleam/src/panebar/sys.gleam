@@ -1,15 +1,22 @@
-//// Erlang FFI bindings for process execution, single-instance locking, and parallel mapping.
+//// Erlang FFI bindings for panebar: single-instance locking, parallel mapping, and process execution.
+
+import dots/proc
 
 pub type Lock
 
 @external(erlang, "panebar_ffi", "halt")
 pub fn halt(status: Int) -> Nil
 
-@external(erlang, "panebar_ffi", "run_output")
-pub fn run_output(executable: String, args: List(String)) -> Result(String, Int)
+pub fn run_output(
+  executable: String,
+  args: List(String),
+) -> Result(String, Int) {
+  proc.run_output(executable, args)
+}
 
-@external(erlang, "panebar_ffi", "run_status")
-pub fn run_status(executable: String, args: List(String)) -> Int
+pub fn run_status(executable: String, args: List(String)) -> Int {
+  proc.run_status(executable, args)
+}
 
 @external(erlang, "panebar_ffi", "hold_lock")
 pub fn hold_lock(path: String) -> Result(Lock, String)

@@ -63,4 +63,61 @@ render() {
   printf '%s' "$out"
 }
 
+temp_compact() {
+  local t; t=$(cat "$STATMON/temp" 2>/dev/null) || return 0
+  local n=${t%%[!0-9]*}
+  printf '%s%s°' "$([ "${n:-0}" -ge 95 ] && echo "$LOVE" || { [ "${n:-0}" -ge 85 ] && echo "$GOLD" || echo "$T"; })" "$n"
+}
+
+gpu_compact() {
+  local g; g=$(cat "$STATMON/gpu" 2>/dev/null) || return 0
+  sed -nE "s/^GPU ([0-9]+%).*/${L}󰢮 ${IRIS}\1/p" <<<"$g"
+}
+
+net_compact() {
+  [ -s "$STATMON/net" ] || return 0
+  sed -E "s/([0-9]+)\.[0-9]+/\1/g; s/iB\/s//g; s/B\/s/B/g; s/([↓↑])([^ ]+)/$L\1$ROSE\2/g" "$STATMON/net" 2>/dev/null
+}
+
+battery_compact() {
+  local io ma
+  if ! command -v ioreg >/dev/null 2>&1; then
+    local b pct st uw
+    for b in /sys/class/power_supply/*; do [ -r "$b/capacity" ] && break; done
+    [ -r "$b/capacity" ] || return 0
+    pct=$(cat "$b/capacity") st=$(cat "$b/status" 2>/dev/null) uw=$(cat "$b/power_now" 2>/dev/null || echo 0)
+    awk -v pct="$pct" -v st="$st" -v uw="$uw" -v L="$L" -v T="$T" -v FOAM="$FOAM" -v GOLD="$GOLD" -v LOVE="$LOVE" 'BEGIN {
+      watts = sprintf(" %+.0fW", uw / 1e6)
+      if (st == "Discharging") { print L "󰁹 " (pct < 20 ? LOVE : GOLD) pct "%" watts T; exit }
+      if (st == "Charging") { print L "󰂄 " FOAM pct "%" watts T; exit }
+      print L "󰚥 " T pct "%"
+    }'
+    return
+  fi
+  io=$(ioreg -rn AppleSmartBattery 2>/dev/null)
+  ma=$(sed -nE 's/^ +"Amperage" = ([0-9]+)$/\1/p' <<<"$io")
+  [ -n "$ma" ] || return 0
+  awk -v ma="$(signed "$ma")" -v L="$L" -v T="$T" -v FOAM="$FOAM" -v GOLD="$GOLD" -v LOVE="$LOVE" '
+    $1 ~ /^"(CurrentCapacity|Voltage|IsCharging|ExternalConnected|FullyCharged)"$/ && $2 == "=" {
+      gsub(/"/, "", $1); b[$1] = $3
+    }
+    END {
+      pct = b["CurrentCapacity"] "%"
+      watts = sprintf(" %+.0fW", ma * b["Voltage"] / 1e6)
+      low = b["CurrentCapacity"] < 20 ? LOVE : GOLD
+      if (b["ExternalConnected"] != "Yes") { print L "󰁹 " low pct watts T; exit }
+      if (b["FullyCharged"] == "Yes") { print L "󰚥 " T pct; exit }
+      if (ma < 0) { print L "󰚥 " LOVE pct watts T; exit }
+      print (b["IsCharging"] == "Yes" ? L "󰂄 " FOAM pct watts T : L "󰚥 " T pct)
+    }' <<<"$io"
+}
+
+render_compact() {
+  local out="" p
+  for p in "${L} $FOAM$(cpu) $(temp_compact)" "$(gpu_compact)" "$(battery_compact)" "$(net_compact)"; do
+    [ -n "$p" ] && out+="${out:+ }$p"
+  done
+  printf '%s' "$out"
+}
+
 bar_main "$@"

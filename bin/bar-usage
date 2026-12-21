@@ -2,7 +2,7 @@
 # bar-usage: account-wide billing & quota summary for the tmux bottom bar.
 #   Claude work (~/.claude):          today's USD spend summed across sessions
 #   Claude personal (~/.claude-personal): 5h and 7d subscription plan %
-#   agy (~/.gemini/antigravity-cli):  remaining quota % from agy-quota.json
+#   agy (~/.gemini/antigravity-cli):  highest used quota % from agy-quota.json
 . "$(dirname "$(readlink -f "$0")")/bar-lib"
 INTERVAL=60
 STATE="${USAGE_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/usage}"
@@ -85,12 +85,52 @@ summarise_agy() {
   local file=$1
   [ -s "$file" ] || return 0
   jq -r '
-    def rcol($p): if $p <= 10 then "#eb6f92" elif $p <= 30 then "#f6c177" else "#9ccfd8" end;
+    def pcol($p): if $p >= 90 then "#eb6f92" elif $p >= 70 then "#f6c177" else "#9ccfd8" end;
     [to_entries[] | .value | select(type == "object" and (.disabled // false | not) and .remaining_fraction != null)] as $buckets
     | if ($buckets | length) == 0 then empty else
         ($buckets | min_by(.remaining_fraction)) as $b
-        | (($b.remaining_fraction * 100) | floor) as $pct
-        | "#[fg=#908caa]agy #[fg=\(rcol($pct))]\($pct)%#[fg=#e0def4]"
+        | (((1 - $b.remaining_fraction) * 100) | round | if . < 0 then 0 elif . > 100 then 100 else . end) as $pct
+        | "#[fg=#908caa]agy #[fg=\(pcol($pct))]\($pct)%#[fg=#e0def4]"
+      end
+  ' "$file" 2>/dev/null
+}
+
+summarise_work_compact() {
+  local dir="$STATE/claude-work-${1:-$(date +%Y-%m-%d)}"
+  [ -d "$dir" ] || return 0
+  local total
+  total=$(awk '{ sum += $1 } END { if (sum >= 10) printf "%.0f", sum; else if (sum > 0) printf "%.2f", sum }' "$dir"/* 2>/dev/null)
+  [ -n "$total" ] && printf '#[fg=#908caa] #[fg=#ebbcba]$%s#[fg=#e0def4]' "$total"
+}
+
+summarise_personal_compact() {
+  local file=$1
+  [ -s "$file" ] || return 0
+  jq -r '
+    def pcol($p): if $p >= 90 then "#eb6f92" elif $p >= 70 then "#f6c177" else "#9ccfd8" end;
+    (.five_hour.utilization? | if . == null then null else floor end) as $h5
+    | (.seven_day.utilization? | if . == null then null else floor end) as $d7
+    | if ($h5 == null and $d7 == null) then empty else
+        "#[fg=#908caa] "
+        + ([
+            (if $h5 != null then "#[fg=\(pcol($h5))]\($h5)%" else empty end),
+            (if $d7 != null then "#[fg=\(pcol($d7))]\($d7)%" else empty end)
+          ] | join("#[fg=#6e6a86]/"))
+        + "#[fg=#e0def4]"
+      end
+  ' "$file" 2>/dev/null
+}
+
+summarise_agy_compact() {
+  local file=$1
+  [ -s "$file" ] || return 0
+  jq -r '
+    def pcol($p): if $p >= 90 then "#eb6f92" elif $p >= 70 then "#f6c177" else "#9ccfd8" end;
+    [to_entries[] | .value | select(type == "object" and (.disabled // false | not) and .remaining_fraction != null)] as $buckets
+    | if ($buckets | length) == 0 then empty else
+        ($buckets | min_by(.remaining_fraction)) as $b
+        | (((1 - $b.remaining_fraction) * 100) | round | if . < 0 then 0 elif . > 100 then 100 else . end) as $pct
+        | "#[fg=#908caa]✦ #[fg=\(pcol($pct))]\($pct)%#[fg=#e0def4]"
       end
   ' "$file" 2>/dev/null
 }
@@ -112,9 +152,23 @@ render() {
   printf '%s' "$out"
 }
 
+render_compact() {
+  local pcache="$STATE/claude-personal.json" out="" seg
+  for seg in \
+    "$(summarise_work_compact)" \
+    "$(summarise_personal_compact "$pcache")" \
+    "$(summarise_agy_compact "$STATE/agy-quota.json")"; do
+    [ -n "$seg" ] && out+="${out:+ #[fg=#6e6a86]·#[fg=#e0def4] }$seg"
+  done
+  printf '%s' "$out"
+}
+
 case "${1:-}" in
-  summarise-work)     summarise_work "${2:-}" ;;
-  summarise-personal) summarise_personal "$2" ;;
-  summarise-agy)      summarise_agy "$2" ;;
-  *)                  bar_main "$@" ;;
+  summarise-work)             summarise_work "${2:-}" ;;
+  summarise-personal)         summarise_personal "$2" ;;
+  summarise-agy)              summarise_agy "$2" ;;
+  summarise-work-compact)     summarise_work_compact "${2:-}" ;;
+  summarise-personal-compact) summarise_personal_compact "$2" ;;
+  summarise-agy-compact)      summarise_agy_compact "$2" ;;
+  *)                          bar_main "$@" ;;
 esac

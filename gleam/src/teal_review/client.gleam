@@ -1,5 +1,7 @@
-//// IO boundary for teal-now: reading review.jsonl and running review subcommands.
+//// IO boundary for teal-now: reading review.jsonl, caching thumbnails, and running review subcommands.
 
+import dots/ansi.{type ColorMode}
+import dots/proc
 import envoy
 import gleam/bit_array
 import gleam/int
@@ -17,7 +19,7 @@ import teal_review/input.{
 }
 import teal_review/queue.{type Item, MixHeader, Play}
 import teal_review/row.{type Row}
-import teal_review/term.{type ColorMode}
+import teal_review/term
 
 pub fn state_dir() -> String {
   let home = envoy.get("HOME") |> result.unwrap("")
@@ -44,7 +46,7 @@ pub fn image_mode(color_mode: ColorMode) -> ImageMode {
   let passthrough = case in_tmux && kitty_capable {
     False -> False
     True ->
-      case term.run("tmux", ["show", "-gv", "allow-passthrough"]) {
+      case proc.run("tmux", ["show", "-gv", "allow-passthrough"]) {
         #(0, out) -> {
           let val = string.trim(out)
           val == "on" || val == "all"
@@ -60,10 +62,38 @@ pub fn load_art(item: Option(Item), mode: ImageMode) -> Option(Art) {
   case mode, item {
     NoArt, _ | _, None -> None
     _, Some(selected) ->
-      case thumb_source(selected) {
-        None -> None
-        Some(source) -> load_cached_or_fetch(source, mode)
-      }
+      thumb_source(selected) |> option.then(load_cached_or_fetch(_, mode))
+  }
+}
+
+pub fn attach_origin(row: Row, url: String) -> Bool {
+  case with_stdin_json(row.line, ["review", "attach-origin", url]) {
+    Ok("enriched") -> True
+    _ -> False
+  }
+}
+
+pub fn carry_out(command: Command, item: Item) -> String {
+  case command {
+    Decide(decision) -> {
+      let rows = queue.targets(item)
+      let payload =
+        "[" <> string.join(list.map(rows, fn(r) { r.line }), ",") <> "]"
+      with_stdin_json(payload, decision_args(decision)) |> unwrap_message
+    }
+    Open -> open_item(item)
+    Quit -> ""
+  }
+}
+
+pub fn decision_args(decision: Decision) -> List(String) {
+  let #(verb, remember) = case decision {
+    Approve(remember) -> #("approve", remember)
+    Reject(remember) -> #("reject", remember)
+  }
+  case remember {
+    True -> ["review", "decide", verb, "--remember"]
+    False -> ["review", "decide", verb]
   }
 }
 
@@ -86,19 +116,19 @@ fn thumb_source(item: Item) -> Option(ThumbSource) {
 
 fn load_cached_or_fetch(source: ThumbSource, mode: ImageMode) -> Option(Art) {
   let dir = state_dir() <> "/thumbs"
-  let #(cache_key, video_id, query) = case source {
+  let #(key, video_id, query) = case source {
     VideoId(id) -> #(id, id, "")
-    Search(key, q) -> #(key, "", q)
+    Search(k, q) -> #(k, "", q)
   }
   case mode {
     NoArt -> None
     Kitty(in_tmux) ->
-      case simplifile.read_bits(dir <> "/" <> cache_key <> ".png") {
+      case simplifile.read_bits(dir <> "/" <> key <> ".png") {
         Ok(bytes) ->
           Some(KittyArt(bit_array.base64_encode(bytes, True), in_tmux))
         Error(_) -> {
           term.fetch_thumb(
-            cache_key,
+            key,
             video_id,
             query,
             dir,
@@ -110,13 +140,13 @@ fn load_cached_or_fetch(source: ThumbSource, mode: ImageMode) -> Option(Art) {
         }
       }
     HalfBlock ->
-      case simplifile.read_bits(dir <> "/" <> cache_key <> ".rgb") {
+      case simplifile.read_bits(dir <> "/" <> key <> ".rgb") {
         Ok(bytes) ->
           art.half_blocks(bytes, art.thumb_cols, art.thumb_rows)
           |> option.map(HalfBlockArt)
         Error(_) -> {
           term.fetch_thumb(
-            cache_key,
+            key,
             video_id,
             query,
             dir,
@@ -130,45 +160,6 @@ fn load_cached_or_fetch(source: ThumbSource, mode: ImageMode) -> Option(Art) {
   }
 }
 
-pub fn attach_origin(row: Row, url: String) -> Bool {
-  let file =
-    temp_dir()
-    <> "/teal-review-origin-"
-    <> term.pid()
-    <> "-"
-    <> int.to_string(int.absolute_value(unique()))
-    <> ".json"
-  let outcome = case simplifile.write(file, row.line) {
-    Error(_) -> Error("")
-    Ok(Nil) ->
-      run_with_stdin(teal_now_bin(), ["review", "attach-origin", url], file)
-  }
-  let _ = simplifile.delete(file)
-  case outcome {
-    Ok("enriched") -> True
-    _ -> False
-  }
-}
-
-pub fn carry_out(command: Command, item: Item) -> String {
-  case command {
-    Decide(decision) -> decide(queue.targets(item), decision)
-    Open -> open_item(item)
-    Quit -> ""
-  }
-}
-
-pub fn decision_args(decision: Decision) -> List(String) {
-  let #(verb, remember) = case decision {
-    Approve(remember) -> #("approve", remember)
-    Reject(remember) -> #("reject", remember)
-  }
-  case remember {
-    True -> ["review", "decide", verb, "--remember"]
-    False -> ["review", "decide", verb]
-  }
-}
-
 fn open_item(item: Item) -> String {
   case queue.url_of(item) {
     Some(url) ->
@@ -179,48 +170,43 @@ fn open_item(item: Item) -> String {
   }
 }
 
-/// Rows travel as their original lines so teal-now removes exact rows even if appended since.
-fn decide(rows: List(Row), decision: Decision) -> String {
+/// Stage JSON to a PID-scoped temp file and pass via argv so shell quoting cannot break.
+fn with_stdin_json(
+  payload: String,
+  args: List(String),
+) -> Result(String, String) {
   let file =
     temp_dir()
     <> "/teal-review-"
-    <> term.pid()
+    <> proc.pid()
     <> "-"
     <> int.to_string(int.absolute_value(unique()))
     <> ".json"
-  let payload =
-    "[" <> string.join(list.map(rows, fn(row) { row.line }), ",") <> "]"
   let outcome = case simplifile.write(file, payload) {
     Error(error) ->
-      Error("could not stage the rows: " <> simplifile.describe_error(error))
-    Ok(Nil) -> run_with_stdin(teal_now_bin(), decision_args(decision), file)
+      Error("could not stage payload: " <> simplifile.describe_error(error))
+    Ok(Nil) -> {
+      let sh_args = [
+        "-c",
+        "file=\"$1\"; bin=\"$2\"; shift 2; exec \"$bin\" \"$@\" < \"$file\"",
+        "_",
+        file,
+        teal_now_bin(),
+        ..args
+      ]
+      run_checked("sh", sh_args)
+    }
   }
   let _ = simplifile.delete(file)
-  unwrap_message(outcome)
+  outcome
 }
 
 fn teal_now(args: List(String)) -> Result(String, String) {
-  case term.run(teal_now_bin(), args) {
-    #(0, output) -> Ok(string.trim(output))
-    #(_, output) -> Error("teal-now: " <> string.trim(output))
-  }
+  run_checked(teal_now_bin(), args)
 }
 
-/// Pass binary, args, and stdin path via argv so shell quoting cannot break on special characters.
-fn run_with_stdin(
-  bin: String,
-  args: List(String),
-  stdin_file: String,
-) -> Result(String, String) {
-  let sh_args = [
-    "-c",
-    "file=\"$1\"; bin=\"$2\"; shift 2; exec \"$bin\" \"$@\" < \"$file\"",
-    "_",
-    stdin_file,
-    bin,
-    ..args
-  ]
-  case term.run("sh", sh_args) {
+fn run_checked(bin: String, args: List(String)) -> Result(String, String) {
+  case proc.run(bin, args) {
     #(0, output) -> Ok(string.trim(output))
     #(_, output) -> Error("teal-now: " <> string.trim(output))
   }
@@ -237,16 +223,11 @@ fn teal_now_bin() -> String {
 }
 
 fn temp_dir() -> String {
-  envoy.get("TMPDIR")
-  |> result.unwrap("/tmp")
-  |> string.replace("//", "/")
-  |> trim_slash
-}
-
-fn trim_slash(path: String) -> String {
-  case string.ends_with(path, "/") {
-    True -> string.drop_end(path, 1)
-    False -> path
+  let raw =
+    envoy.get("TMPDIR") |> result.unwrap("/tmp") |> string.replace("//", "/")
+  case string.ends_with(raw, "/") {
+    True -> string.drop_end(raw, 1)
+    False -> raw
   }
 }
 

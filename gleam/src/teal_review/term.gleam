@@ -1,16 +1,10 @@
-//// The terminal: raw keys in, ANSI frames out, and local clock reads.
+//// Terminal raw mode, local clock reads, and thumbnail fetch FFI for teal_review.
 
-import envoy
 import gleam/option.{type Option}
 import teal_review/time.{type LocalTime, LocalTime}
 
 pub type Size {
   Size(columns: Int, rows: Int)
-}
-
-pub type ColorMode {
-  TrueColor
-  NoColor
 }
 
 @external(erlang, "teal_review_ffi", "with_raw")
@@ -28,16 +22,6 @@ fn raw_size() -> #(Int, Int)
 pub fn size() -> Size {
   let #(columns, rows) = raw_size()
   Size(columns, rows)
-}
-
-@external(erlang, "teal_review_ffi", "pid")
-pub fn pid() -> String
-
-pub fn color_mode() -> ColorMode {
-  case envoy.get("NO_COLOR") {
-    Ok(value) if value != "" -> NoColor
-    _ -> TrueColor
-  }
 }
 
 @external(erlang, "teal_review_ffi", "local_stamp")
@@ -60,9 +44,6 @@ pub fn now_local() -> LocalTime {
   let #(epoch, year, month, day, hour, minute, weekday) = raw_now_local()
   LocalTime(epoch, year, month, day, hour, minute, weekday)
 }
-
-@external(erlang, "teal_review_ffi", "run")
-pub fn run(executable: String, args: List(String)) -> #(Int, String)
 
 @external(erlang, "teal_review_ffi", "fetch_thumb")
 pub fn fetch_thumb(
