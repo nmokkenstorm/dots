@@ -13,11 +13,8 @@ pub type ColorMode {
   NoColor
 }
 
-@external(erlang, "teal_review_ffi", "start")
-pub fn start() -> Nil
-
-@external(erlang, "teal_review_ffi", "stop")
-pub fn stop() -> Nil
+@external(erlang, "teal_review_ffi", "with_raw")
+pub fn with_raw(callback: fn() -> Nil) -> Nil
 
 @external(erlang, "teal_review_ffi", "next_key")
 pub fn next_key(timeout_ms: Int) -> String
@@ -32,6 +29,9 @@ pub fn size() -> Size {
   let #(columns, rows) = raw_size()
   Size(columns, rows)
 }
+
+@external(erlang, "teal_review_ffi", "pid")
+pub fn pid() -> String
 
 pub fn color_mode() -> ColorMode {
   case envoy.get("NO_COLOR") {

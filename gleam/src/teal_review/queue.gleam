@@ -19,30 +19,48 @@ pub fn groups(rows: List(Row)) -> List(Group) {
   rows
   |> list.fold([], insert_row)
   |> list.reverse
+  |> list.map(fn(group) {
+    case group {
+      Lone(_) -> group
+      MixGroup(mix, members) -> MixGroup(mix, list.reverse(members))
+    }
+  })
+}
+
+fn mix_key(mix: Mix) -> String {
+  case mix.url {
+    "" -> "title:" <> mix.title
+    url -> "url:" <> url
+  }
 }
 
 fn insert_row(acc: List(Group), row: Row) -> List(Group) {
   case row.group {
     None -> [Lone(row), ..acc]
-    Some(mix) ->
-      case has_mix(acc, mix.url) {
+    Some(mix) -> {
+      let key = mix_key(mix)
+      case has_mix(acc, key) {
         False -> [MixGroup(mix, [row]), ..acc]
         True ->
           list.map(acc, fn(group) {
             case group {
-              MixGroup(existing, members) if existing.url == mix.url ->
-                MixGroup(existing, list.append(members, [row]))
+              MixGroup(existing, members) ->
+                case mix_key(existing) == key {
+                  True -> MixGroup(existing, [row, ..members])
+                  False -> group
+                }
               other -> other
             }
           })
       }
+    }
   }
 }
 
-fn has_mix(acc: List(Group), url: String) -> Bool {
+fn has_mix(acc: List(Group), key: String) -> Bool {
   list.any(acc, fn(group) {
     case group {
-      MixGroup(mix, _) -> mix.url == url
+      MixGroup(mix, _) -> mix_key(mix) == key
       Lone(_) -> False
     }
   })

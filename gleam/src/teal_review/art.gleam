@@ -5,6 +5,7 @@ import gleam/crypto
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/result
 import gleam/string
 import teal_review/term.{type ColorMode, NoColor, TrueColor}
 
@@ -85,12 +86,7 @@ fn query_param(url: String, key: String) -> String {
           _ -> Error(Nil)
         }
       })
-      |> fn(res) {
-        case res {
-          Ok(val) -> val
-          Error(Nil) -> ""
-        }
-      }
+      |> result.unwrap("")
     }
   }
 }
@@ -167,9 +163,13 @@ fn render_block_row(
 }
 
 fn indices(from: Int, to: Int) -> List(Int) {
+  indices_acc(from, to, []) |> list.reverse
+}
+
+fn indices_acc(from: Int, to: Int, acc: List(Int)) -> List(Int) {
   case from < to {
-    True -> [from, ..indices(from + 1, to)]
-    False -> []
+    True -> indices_acc(from + 1, to, [from, ..acc])
+    False -> acc
   }
 }
 
@@ -229,11 +229,26 @@ fn wrap_kitty(seq: String, in_tmux: Bool) -> String {
 }
 
 fn split_chunks(text: String, chunk_size: Int) -> List(String) {
-  case string.length(text) <= chunk_size {
-    True -> [text]
-    False -> [
-      string.slice(text, 0, chunk_size),
-      ..split_chunks(string.drop_start(text, chunk_size), chunk_size)
-    ]
+  split_chunks_acc(bit_array.from_string(text), chunk_size, []) |> list.reverse
+}
+
+fn split_chunks_acc(
+  bytes: BitArray,
+  chunk_size: Int,
+  acc: List(String),
+) -> List(String) {
+  let size = bit_array.byte_size(bytes)
+  case size <= chunk_size {
+    True -> [bit_array.to_string(bytes) |> result.unwrap(""), ..acc]
+    False -> {
+      let head =
+        bit_array.slice(bytes, 0, chunk_size)
+        |> result.try(bit_array.to_string)
+        |> result.unwrap("")
+      let tail =
+        bit_array.slice(bytes, chunk_size, size - chunk_size)
+        |> result.unwrap(<<>>)
+      split_chunks_acc(tail, chunk_size, [head, ..acc])
+    }
   }
 }

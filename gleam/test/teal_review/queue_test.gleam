@@ -52,3 +52,11 @@ pub fn held_count_and_selected_test() {
   let assert Some(MixHeader(mix, _)) = queue.selected(all, 1)
   assert mix.title == "Liquicity x Chillhop"
 }
+
+pub fn empty_url_mixes_do_not_merge_test() {
+  let r1 =
+    row.Row("{}", "A", [], "", "", None, None, "", Some(Mix("Mix One", "")))
+  let r2 =
+    row.Row("{}", "B", [], "", "", None, None, "", Some(Mix("Mix Two", "")))
+  assert list.length(queue.groups([r1, r2])) == 2
+}

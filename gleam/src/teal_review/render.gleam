@@ -5,7 +5,7 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
-import teal_review/art.{type Art, HalfBlockArt, KittyArt}
+import teal_review/art.{type Art, type ImageMode, HalfBlockArt, Kitty, KittyArt}
 import teal_review/input
 import teal_review/queue.{type Item, MixHeader, Play}
 import teal_review/row.{type Mix, type Row}
@@ -46,6 +46,7 @@ pub fn frame(
   now: LocalTime,
   parse_time: fn(String) -> Option(LocalTime),
   color_mode: ColorMode,
+  img_mode: ImageMode,
   thumb: Option(Art),
 ) -> String {
   let width = int.max(0, size.columns - 1)
@@ -61,8 +62,8 @@ pub fn frame(
     |> list.take(max_rows)
     |> list.map(render_line(_, width, color_mode))
     |> string.join("\r\n")
-  let kitty_reset = case active_art {
-    Some(KittyArt(_, in_tmux)) -> art.kitty_clear(in_tmux)
+  let kitty_reset = case img_mode {
+    Kitty(in_tmux) -> art.kitty_clear(in_tmux)
     _ -> ""
   }
   let kitty_draw = case active_art, built.inspector_row {
@@ -97,6 +98,87 @@ pub fn plain_lines(
     |> list.map(fn(s) { s.text })
     |> string.concat
   })
+}
+
+/// Strip ESC and control characters from untrusted metadata before terminal output.
+pub fn sanitize(text: String) -> String {
+  text
+  |> string.to_utf_codepoints
+  |> list.filter_map(fn(cp) {
+    let code = string.utf_codepoint_to_int(cp)
+    case code {
+      9 | 10 | 13 -> Ok(space_cp())
+      c if c < 32 || c == 127 || { c >= 128 && c <= 159 } -> Error(Nil)
+      _ -> Ok(cp)
+    }
+  })
+  |> string.from_utf_codepoints
+}
+
+fn space_cp() -> UtfCodepoint {
+  let assert Ok(cp) = string.utf_codepoint(32)
+  cp
+}
+
+/// Terminal cell width of a string (wide CJK/emoji = 2, combining/ZWJ = 0, normal = 1).
+pub fn display_width(text: String) -> Int {
+  text
+  |> string.to_graphemes
+  |> list.fold(0, fn(acc, g) { acc + grapheme_width(g) })
+}
+
+fn grapheme_width(g: String) -> Int {
+  case string.to_utf_codepoints(g) {
+    [] -> 0
+    [first, ..] -> codepoint_width(string.utf_codepoint_to_int(first))
+  }
+}
+
+fn codepoint_width(c: Int) -> Int {
+  case c {
+    // Combining marks, variation selectors, zero-width joiners
+    _
+      if c == 0x200D
+      || { c >= 0x0300 && c <= 0x036F }
+      || { c >= 0xFE00 && c <= 0xFE0F }
+    -> 0
+    // East Asian Wide / Fullwidth + emoji blocks
+    _
+      if { c >= 0x1100 && c <= 0x115F }
+      || { c >= 0x2E80 && c <= 0x9FFF }
+      || { c >= 0xAC00 && c <= 0xD7A3 }
+      || { c >= 0xF900 && c <= 0xFAFF }
+      || { c >= 0xFE10 && c <= 0xFE6F }
+      || { c >= 0xFF00 && c <= 0xFF60 }
+      || { c >= 0xFFE0 && c <= 0xFFE6 }
+      || c >= 0x1F300
+    -> 2
+    _ -> 1
+  }
+}
+
+fn slice_width(text: String, max_width: Int) -> String {
+  slice_width_acc(string.to_graphemes(text), max_width, [])
+  |> list.reverse
+  |> string.concat
+}
+
+fn slice_width_acc(
+  graphemes: List(String),
+  remaining: Int,
+  acc: List(String),
+) -> List(String) {
+  case graphemes, remaining {
+    [], _ -> acc
+    _, r if r <= 0 -> acc
+    [first, ..rest], r -> {
+      let w = grapheme_width(first)
+      case w <= r {
+        True -> slice_width_acc(rest, r - w, [first, ..acc])
+        False -> acc
+      }
+    }
+  }
 }
 
 fn layout(
@@ -156,7 +238,7 @@ fn layout(
           padding,
           [rule(width)],
           inspector,
-          [rule(width), status_line(message), footer_line()],
+          [rule(width), status_line(sanitize(message)), footer_line()],
         ]),
         Some(inspector_row),
       )
@@ -207,9 +289,9 @@ fn header_bar(held: Int, pos: Int, total: Int, width: Int) -> Line {
     int.max(
       2,
       width
-        - string.length(left_title)
-        - string.length(left_count)
-        - string.length(right),
+        - display_width(left_title)
+        - display_width(left_count)
+        - display_width(right),
     )
   plain_line([
     span(left_title, Foam, True),
@@ -249,8 +331,9 @@ fn mix_line(
   width: Int,
   is_selected: Bool,
 ) -> Line {
-  let label = "-- " <> mix.title <> " · " <> int.to_string(count) <> " tracks "
-  let dash_count = int.max(0, width - 3 - string.length(label) - 1)
+  let label =
+    "-- " <> sanitize(mix.title) <> " · " <> int.to_string(count) <> " tracks "
+  let dash_count = int.max(0, width - 3 - display_width(label) - 1)
   Line(
     [
       gutter,
@@ -272,22 +355,24 @@ fn play_line(
   parse_time: fn(String) -> Option(LocalTime),
 ) -> Line {
   let when = time.short(parse_time(row.played_time), now)
-  let artists = string.join(row.artists, ", ")
-  let badge = compact_reason(row.reason)
+  let track = sanitize(row.track)
+  let artists = sanitize(string.join(row.artists, ", "))
+  let badge = compact_reason(sanitize(row.reason))
+  let badge_w = display_width(badge)
   let show_badge = width >= 48 && badge != ""
   let badge_space = case show_badge {
-    True -> string.length(badge) + 3
+    True -> badge_w + 3
     False -> 1
   }
   // 3 (gutter) + 6 (time) + 2 (gap) = 11 chars before track
   let avail = int.max(8, width - 11 - badge_space)
   let #(track_text, sep_text, artist_text) =
-    fit_track_artist(row.track, artists, avail)
+    fit_track_artist(track, artists, avail)
   let left_len =
     11
-    + string.length(track_text)
-    + string.length(sep_text)
-    + string.length(artist_text)
+    + display_width(track_text)
+    + display_width(sep_text)
+    + display_width(artist_text)
   let base_spans = [
     gutter,
     Span(when <> "  ", Foam, bg, False, False),
@@ -297,7 +382,7 @@ fn play_line(
   ]
   let spans = case show_badge {
     True -> {
-      let pad = int.max(2, width - left_len - string.length(badge) - 1)
+      let pad = int.max(2, width - left_len - badge_w - 1)
       list.append(base_spans, [
         Span(string.repeat(" ", pad), Default, bg, False, False),
         Span(badge <> " ", Gold, bg, False, False),
@@ -316,13 +401,13 @@ fn fit_track_artist(
   case artists {
     "" -> #(truncate(track, avail), "", "")
     _ -> {
-      let total = string.length(track) + 3 + string.length(artists)
+      let total = display_width(track) + 3 + display_width(artists)
       case total <= avail {
         True -> #(track, " · ", artists)
         False -> {
           let track_cap = int.max(4, avail * 6 / 10)
           let trimmed_track = truncate(track, track_cap)
-          let remaining = avail - string.length(trimmed_track) - 3
+          let remaining = avail - display_width(trimmed_track) - 3
           case remaining >= 3 {
             True -> #(trimmed_track, " · ", truncate(artists, remaining))
             False -> #(truncate(track, avail), "", "")
@@ -341,12 +426,12 @@ fn inspector_lines(
   case item {
     MixHeader(mix, rows) -> {
       let count = int.to_string(list.length(rows))
-      let url_text = case mix.url {
+      let url_text = case sanitize(mix.url) {
         "" -> "no url"
         url -> url
       }
       [
-        plain_line([span("   " <> mix.title, Gold, True)]),
+        plain_line([span("   " <> sanitize(mix.title), Gold, True)]),
         plain_line([span("   " <> count <> " tracks held", Subtle, False)]),
         plain_line([
           dim("   Batch:  ", Muted),
@@ -360,18 +445,20 @@ fn inspector_lines(
       ]
     }
     Play(row) -> {
-      let artists = string.join(row.artists, ", ")
+      let track = sanitize(row.track)
+      let artists = sanitize(string.join(row.artists, ", "))
       let length = format_duration(row.duration)
-      let reason = case row.reason {
+      let reason = case sanitize(row.reason) {
         "" -> "held for review"
         r -> r
       }
       let played = time.full(parse_time(row.played_time), now)
       let client =
-        string.split(row.agent, " ")
+        sanitize(row.agent)
+        |> string.split(" ")
         |> list.first
         |> result.unwrap("")
-      let source = case row.origin {
+      let source = case row.origin |> option.map(sanitize) {
         Some(url) if url != "" -> url
         _ ->
           case client {
@@ -388,7 +475,7 @@ fn inspector_lines(
           ])
       }
       [
-        plain_line([span("   " <> row.track, Text, True)]),
+        plain_line([span("   " <> track, Text, True)]),
         artist_line,
         plain_line([
           dim("   Held:   ", Muted),
@@ -481,13 +568,13 @@ pub fn scroll_offset(cursor: Int, total: Int, height: Int) -> Int {
   }
 }
 
-fn truncate(text: String, max_len: Int) -> String {
-  case string.length(text) <= max_len {
+fn truncate(text: String, max_width: Int) -> String {
+  case display_width(text) <= max_width {
     True -> text
     False ->
-      case max_len <= 1 {
-        True -> string.slice(text, 0, int.max(0, max_len))
-        False -> string.slice(text, 0, max_len - 1) <> "…"
+      case max_width <= 1 {
+        True -> slice_width(text, int.max(0, max_width))
+        False -> slice_width(text, max_width - 1) <> "…"
       }
   }
 }
@@ -511,13 +598,13 @@ fn render_line(line: Line, width: Int, color_mode: ColorMode) -> String {
   }
   let avail = int.max(0, width - prefix_w)
   let clipped = clip_spans(line.spans, avail)
-  let visible_len =
-    list.fold(clipped, 0, fn(acc, s) { acc + string.length(s.text) })
-  let padded = case line.selected && visible_len < avail {
+  let visible_w =
+    list.fold(clipped, 0, fn(acc, s) { acc + display_width(s.text) })
+  let padded = case line.selected && visible_w < avail {
     True ->
       list.append(clipped, [
         Span(
-          string.repeat(" ", avail - visible_len),
+          string.repeat(" ", avail - visible_w),
           Default,
           Surface,
           False,
@@ -550,10 +637,10 @@ fn clip_spans(spans: List(Span), remaining: Int) -> List(Span) {
     [], _ -> []
     _, r if r <= 0 -> []
     [first, ..rest], r -> {
-      let len = string.length(first.text)
-      case len <= r {
-        True -> [first, ..clip_spans(rest, r - len)]
-        False -> [Span(..first, text: string.slice(first.text, 0, r))]
+      let w = display_width(first.text)
+      case w <= r {
+        True -> [first, ..clip_spans(rest, r - w)]
+        False -> [Span(..first, text: slice_width(first.text, r))]
       }
     }
   }

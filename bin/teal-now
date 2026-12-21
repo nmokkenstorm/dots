@@ -884,6 +884,8 @@ def review(argv):
         return review_prefetch()
     if argv[0] == "attach-origin" and len(argv) == 2:
         row = json.load(sys.stdin)
+        if (row.get("record", {}).get("originUri") or "").strip():
+            return print("unchanged")
         updated = {**row, "record": {**row["record"], "originUri": argv[1]}}
         return print("enriched" if queue.replace(row, updated) else "unchanged")
     if argv[0] == "open" and len(argv) == 2:

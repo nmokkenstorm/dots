@@ -64,7 +64,15 @@ pub fn format_summary(summary: Summary) -> String {
   <> " urls"
 }
 
+fn has_non_empty_origin(row: Row) -> Bool {
+  case row.origin {
+    Some(url) -> string.trim(url) != ""
+    None -> False
+  }
+}
+
 fn source_of(row: Row) -> Option(#(ThumbSource, Bool)) {
+  let has_origin = has_non_empty_origin(row)
   let existing = case row.origin {
     Some(url) if url != "" -> Some(url)
     _ ->
@@ -74,12 +82,12 @@ fn source_of(row: Row) -> Option(#(ThumbSource, Bool)) {
       }
   }
   case existing |> option.then(art.youtube_id) {
-    Some(id) -> Some(#(VideoId(id), option.is_some(row.origin)))
+    Some(id) -> Some(#(VideoId(id), has_origin))
     None -> {
       let query = string.trim(row.track <> " " <> string.join(row.artists, " "))
       case query {
         "" -> None
-        q -> Some(#(Search(art.query_key(q), q), False))
+        q -> Some(#(Search(art.query_key(q), q), has_origin))
       }
     }
   }

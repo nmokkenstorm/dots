@@ -134,6 +134,8 @@ pub fn attach_origin(row: Row, url: String) -> Bool {
   let file =
     temp_dir()
     <> "/teal-review-origin-"
+    <> term.pid()
+    <> "-"
     <> int.to_string(int.absolute_value(unique()))
     <> ".json"
   let outcome = case simplifile.write(file, row.line) {
@@ -182,6 +184,8 @@ fn decide(rows: List(Row), decision: Decision) -> String {
   let file =
     temp_dir()
     <> "/teal-review-"
+    <> term.pid()
+    <> "-"
     <> int.to_string(int.absolute_value(unique()))
     <> ".json"
   let payload =

@@ -1,7 +1,7 @@
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
-import teal_review/art.{HalfBlockArt, KittyArt}
+import teal_review/art.{HalfBlock, HalfBlockArt, Kitty, KittyArt, NoArt}
 import teal_review/fixtures
 import teal_review/queue
 import teal_review/render
@@ -106,6 +106,7 @@ pub fn frame_clips_to_terminal_size_test() {
       now_sample(),
       fn(_) { Some(played_same_day()) },
       NoColor,
+      NoArt,
       None,
     )
   assert string.starts_with(rendered, "\u{1b}[H\u{1b}[2J")
@@ -129,6 +130,7 @@ pub fn truecolor_vs_nocolor_test() {
       now_sample(),
       fn(_) { Some(played_same_day()) },
       TrueColor,
+      HalfBlock,
       None,
     )
   let plain_frame =
@@ -140,6 +142,7 @@ pub fn truecolor_vs_nocolor_test() {
       now_sample(),
       fn(_) { Some(played_same_day()) },
       NoColor,
+      NoArt,
       None,
     )
   assert string.contains(color_frame, "\u{1b}[38;2;")
@@ -162,6 +165,7 @@ pub fn renders_halfblock_and_kitty_art_test() {
       now_sample(),
       fn(_) { Some(played_same_day()) },
       TrueColor,
+      HalfBlock,
       Some(block),
     )
   assert string.contains(hb_frame, "  ART1  ")
@@ -176,10 +180,34 @@ pub fn renders_halfblock_and_kitty_art_test() {
       now_sample(),
       fn(_) { Some(played_same_day()) },
       TrueColor,
+      Kitty(False),
       Some(KittyArt("AAAA", False)),
     )
   assert string.contains(kitty_frame, "\u{1b}_Ga=d,d=A,q=2\u{1b}\\")
   assert string.contains(kitty_frame, "\u{1b}_Ga=T,f=100,q=2,c=20,r=5,m=0;AAAA")
+
+  // Moving to an item with no art in Kitty mode still clears stale placements
+  let kitty_empty_art =
+    render.frame(
+      items,
+      0,
+      "",
+      size,
+      now_sample(),
+      fn(_) { Some(played_same_day()) },
+      TrueColor,
+      Kitty(False),
+      None,
+    )
+  assert string.contains(kitty_empty_art, "\u{1b}_Ga=d,d=A,q=2\u{1b}\\")
+  assert !string.contains(kitty_empty_art, "a=T")
+}
+
+pub fn sanitize_and_display_width_test() {
+  assert render.sanitize("Hello\u{1b}[31m\nWorld\t!") == "Hello[31m World !"
+  assert render.display_width("abc") == 3
+  assert render.display_width("日本語") == 6
+  assert render.display_width("a日b") == 4
 }
 
 pub fn compact_reason_test() {

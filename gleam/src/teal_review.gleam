@@ -54,9 +54,7 @@ fn run_prefetch(rows, verbose: Bool) -> Nil {
 fn run_tui() -> Nil {
   let color = term.color_mode()
   let img_mode = client.image_mode(color)
-  term.start()
-  loop(0, "", color, img_mode)
-  term.stop()
+  term.with_raw(fn() { loop(0, "", color, img_mode, "") })
 }
 
 fn loop(
@@ -64,21 +62,28 @@ fn loop(
   message: String,
   color: term.ColorMode,
   img_mode: ImageMode,
+  last_frame: String,
 ) -> Nil {
   let all = queue.items(client.read_queue())
   let cursor = input.clamp(cursor, list.length(all))
   let selected = queue.selected(all, cursor)
   let thumb = client.load_art(selected, img_mode)
-  term.write(render.frame(
-    all,
-    cursor,
-    message,
-    term.size(),
-    term.now_local(),
-    term.local_stamp,
-    color,
-    thumb,
-  ))
+  let next_frame =
+    render.frame(
+      all,
+      cursor,
+      message,
+      term.size(),
+      term.now_local(),
+      term.local_stamp,
+      color,
+      img_mode,
+      thumb,
+    )
+  case next_frame == last_frame {
+    True -> Nil
+    False -> term.write(next_frame)
+  }
   let #(cursor, command) =
     input.on_key(
       cursor,
@@ -88,7 +93,7 @@ fn loop(
   case command, queue.selected(all, cursor) {
     Some(Quit), _ -> Nil
     Some(command), Some(item) ->
-      loop(cursor, client.carry_out(command, item), color, img_mode)
-    _, _ -> loop(cursor, message, color, img_mode)
+      loop(cursor, client.carry_out(command, item), color, img_mode, next_frame)
+    _, _ -> loop(cursor, message, color, img_mode, next_frame)
   }
 }
