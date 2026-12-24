@@ -65,11 +65,8 @@ if [ "$os" = mac ]; then
     echo "Homebrew already installed"
   fi
 
-  echo "Installing required tools..."
-  brew install starship btop tmux alacritty bat jq macmon python glab gleam || true
-
-  echo "Installing Fira Code Nerd Font..."
-  brew install --cask font-fira-code-nerd-font || true
+  echo "Installing Homebrew packages from Brewfile..."
+  brew bundle --file="$root/Brewfile" || echo "brew bundle: some entries failed; run 'brew bundle check --file=$root/Brewfile' for details"
 elif [ "$os" = linux ] && command -v dnf &> /dev/null; then
   echo "Installing required tools..."
   sudo dnf install -y zsh tmux git bat jq btop python3 neovim glab gh fastfetch zsh-syntax-highlighting unzip ncurses-devel openssl-devel gcc make
