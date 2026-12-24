@@ -665,6 +665,11 @@ require('lazy').setup({
     opts = {
       notify_on_error = false,
       format_on_save = function(bufnr)
+        -- swift format re-wraps hand-aligned Swift (guard lists, nested calls)
+        -- wholesale, so saving would bury real edits in reflow; use <leader>f.
+        if vim.bo[bufnr].filetype == 'swift' then
+          return nil
+        end
         -- Disable "format_on_save lsp_fallback" for languages that don't
         -- have a well standardized coding style. You can add additional
         -- languages here or re-enable it for the disabled ones.
@@ -689,6 +694,7 @@ require('lazy').setup({
         javascript = { 'prettierd', 'prettier', stop_after_first = true },
         typescript = { 'prettierd', 'prettier', stop_after_first = true },
         cs = { 'csharpier' },
+        swift = { 'swift' },
       },
     },
   },
@@ -1053,6 +1059,7 @@ require('lazy').setup({
         'mlf',
         'query',
         'racket',
+        'swift',
         'vim',
         'vimdoc',
         'xml',
@@ -1115,6 +1122,8 @@ require('lazy').setup({
   require 'custom.plugins.racket', -- Racket: racket-langserver LSP, conjure REPL, paredit
 
   require 'custom.plugins.fsharp', -- F#: fsautocomplete LSP via native vim.lsp
+
+  require 'custom.plugins.swift', -- Swift/iOS: sourcekit-lsp via native vim.lsp, xcodebuild.nvim
 
   require 'custom.plugins.minuet', -- Copilot-style inline completion via DGX llama.cpp
 
