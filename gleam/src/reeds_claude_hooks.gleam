@@ -26,28 +26,28 @@ fn default_specs() -> List(HookSpec) {
       event: "SessionStart",
       marker: "reeds-pane-bind",
       matcher: Some(""),
-      command: "command -v reeds-pane-bind >/dev/null 2>&1 && reeds-pane-bind --agent claude || printf '{}\\n'",
+      command: "if command -v reeds-pane-bind >/dev/null 2>&1; then reeds-pane-bind --agent claude; else printf '{}\\n'; fi",
       timeout: 5,
     ),
     HookSpec(
       event: "SessionEnd",
       marker: "reeds-pane-bind",
       matcher: Some(""),
-      command: "command -v reeds-pane-bind >/dev/null 2>&1 && reeds-pane-bind --clear || printf '{}\\n'",
+      command: "if command -v reeds-pane-bind >/dev/null 2>&1; then reeds-pane-bind --clear; else printf '{}\\n'; fi",
       timeout: 5,
     ),
     HookSpec(
       event: "PermissionRequest",
       marker: "reeds-hook-claude-perm",
       matcher: Some("*"),
-      command: "command -v reeds-hook-claude-perm >/dev/null 2>&1 && reeds-hook-claude-perm || true",
+      command: "if command -v reeds-hook-claude-perm >/dev/null 2>&1; then reeds-hook-claude-perm; fi",
       timeout: 130,
     ),
     HookSpec(
       event: "Stop",
       marker: "reeds-hook-chat-stop",
       matcher: Some(""),
-      command: "command -v reeds-hook-chat-stop >/dev/null 2>&1 && reeds-hook-chat-stop || printf '{}\\n'",
+      command: "if command -v reeds-hook-chat-stop >/dev/null 2>&1; then reeds-hook-chat-stop; else printf '{}\\n'; fi",
       timeout: 10,
     ),
   ]
@@ -120,13 +120,18 @@ pub fn sync_file(path: String) -> Result(Bool, String) {
 
 pub fn main() -> Nil {
   let targets = case argv.load().arguments {
-    [] -> {
-      let home = envoy.get("HOME") |> result.unwrap("")
-      [
-        home <> "/.claude/settings.json",
-        home <> "/.claude-personal/settings.json",
-      ]
-    }
+    [] ->
+      case envoy.get("HOME") {
+        Ok("") | Error(_) -> {
+          io.println_error("reeds-claude-hooks: HOME is not set")
+          proc.halt(1)
+          []
+        }
+        Ok(home) -> [
+          home <> "/.claude/settings.json",
+          home <> "/.claude-personal/settings.json",
+        ]
+      }
     paths -> paths
   }
   let failures =

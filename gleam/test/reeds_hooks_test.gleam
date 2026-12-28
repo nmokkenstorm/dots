@@ -93,6 +93,19 @@ pub fn reeds_pane_bind_parses_claude_and_agy_json_test() {
     == HookInput("SessionEnd", "s-99", "")
 }
 
+pub fn reeds_pane_bind_parse_args_test() {
+  assert reeds_pane_bind.parse_args([]) == Ok(#(ModeBind, None))
+  assert reeds_pane_bind.parse_args(["--clear"]) == Ok(#(ModeClear, None))
+  assert reeds_pane_bind.parse_args(["--agent", "agy"])
+    == Ok(#(ModeBind, Some("agy")))
+  assert reeds_pane_bind.parse_args(["--cler"])
+    == Error("unknown argument: --cler")
+  assert reeds_pane_bind.parse_args(["--agent"])
+    == Error("missing value for --agent")
+  assert reeds_pane_bind.parse_args(["--agent", ""])
+    == Error("missing value for --agent")
+}
+
 pub fn reeds_claude_hooks_merges_idempotently_test() {
   let initial =
     "{\"env\":{\"REEDS_SENDER\":\"claude-main\"},\"hooks\":{\"Stop\":[{\"matcher\":\"\",\"hooks\":[{\"type\":\"command\",\"command\":\"peon.sh\"}]}]}}"

@@ -13,7 +13,7 @@ export FNOX_NON_INTERACTIVE=1
 # session spawns all land on the same value. Cached: the profile re-runs on
 # every Bash tool call.
 if [[ -n ${CLAUDE_CODE_SESSION_ID:-} ]]; then
-  _reeds_cache="${XDG_CACHE_HOME:-$HOME/.cache}/reeds/sender-${CLAUDE_CODE_SESSION_ID:0:8}"
+  _reeds_cache="${XDG_CACHE_HOME:-$HOME/.cache}/reeds/sender-v2-${CLAUDE_CODE_SESSION_ID:0:8}"
   if [[ ! -r $_reeds_cache ]]; then
     mkdir -p "${_reeds_cache:h}"
     if command -v reeds-name >/dev/null 2>&1; then

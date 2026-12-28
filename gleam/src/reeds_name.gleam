@@ -6,6 +6,7 @@ import gleam/crypto
 import gleam/int
 import gleam/io
 import gleam/list
+import gleam/result
 import gleam/string
 import simplifile
 
@@ -44,12 +45,12 @@ pub fn name_for(id: String) -> String {
 }
 
 pub fn name_from_list(id: String, names: List(String)) -> String {
-  let adj = pick_at(adjectives, hash_u32(id)) |> result_or("quiet")
+  let adj = pick_at(adjectives, hash_u32(id)) |> result.unwrap("quiet")
   let seed_hash = hash_u32("seed:" <> id)
   let noun = case names {
     [] -> int.to_string(seed_hash % 1000)
     _ -> {
-      let picked = pick_at(names, seed_hash) |> result_or("")
+      let picked = pick_at(names, seed_hash) |> result.unwrap("")
       let clean = sanitize_segment(picked, 48)
       case clean {
         "" -> int.to_string(seed_hash % 1000)
@@ -82,22 +83,6 @@ fn pick_at(items: List(a), index_seed: Int) -> Result(a, Nil) {
   let count = list.length(items)
   case count {
     0 -> Error(Nil)
-    _ -> list_nth(items, index_seed % count)
-  }
-}
-
-fn list_nth(items: List(a), index: Int) -> Result(a, Nil) {
-  case items, index {
-    [], _ -> Error(Nil)
-    [head, ..], 0 -> Ok(head)
-    [_, ..rest], n if n > 0 -> list_nth(rest, n - 1)
-    _, _ -> Error(Nil)
-  }
-}
-
-fn result_or(res: Result(a, Nil), fallback: a) -> a {
-  case res {
-    Ok(v) -> v
-    Error(Nil) -> fallback
+    _ -> items |> list.drop(index_seed % count) |> list.first
   }
 }

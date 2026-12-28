@@ -4,6 +4,7 @@ import argv
 import dots/proc
 import dots/tmux
 import envoy
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/io
 import gleam/json
@@ -33,59 +34,79 @@ pub type Action {
 }
 
 pub fn main() -> Nil {
-  let #(mode, explicit_agent) = parse_args(argv.load().arguments)
-  let pane = tmux.current_pane()
-  case pane {
-    None -> Nil
-    Some(pane_id) ->
-      case is_valid_pane(pane_id) {
-        False -> Nil
-        True -> {
-          let input = case mode {
-            ModeClear -> HookInput("", "", "")
-            ModeBind -> parse_hook_input(proc.read_stdin())
-          }
-          let current = tmux.show_pane_option(pane_id, opt_name)
-          let auto_name = tmux.show_pane_option(pane_id, opt_auto)
-          let env_session =
-            envoy.get("CLAUDE_CODE_SESSION_ID") |> option.from_result
-          case
-            plan(
-              mode,
-              explicit_agent,
-              pane_id,
-              current,
-              auto_name,
-              input,
-              env_session,
-              reeds_name.name_for,
-            )
-          {
-            Noop -> Nil
-            Clear(unset_name) -> {
-              case unset_name {
-                True -> {
-                  let _ = tmux.unset_pane_option(pane_id, opt_name)
-                  Nil
-                }
-                False -> Nil
-              }
-              let _ = tmux.unset_pane_option(pane_id, opt_auto)
-              Nil
-            }
-            Bind(name) -> {
-              let _ = tmux.set_pane_option(pane_id, opt_name, name)
-              let _ = tmux.set_pane_option(pane_id, opt_auto, name)
-              Nil
-            }
-          }
-        }
-      }
+  case parse_args(argv.load().arguments) {
+    Error(msg) -> {
+      io.println_error("reeds-pane-bind: " <> msg)
+      io.println("{}")
+      proc.halt(1)
+    }
+    Ok(#(mode, explicit_agent)) -> {
+      bind_current_pane(mode, explicit_agent)
+      io.println("{}")
+    }
   }
-  io.println("{}")
 }
 
-pub fn parse_args(args: List(String)) -> #(Mode, Option(String)) {
+fn bind_current_pane(mode: Mode, explicit_agent: Option(String)) -> Nil {
+  case tmux.current_pane() {
+    None -> Nil
+    Some(pane_id) -> bind_pane(pane_id, mode, explicit_agent)
+  }
+}
+
+fn bind_pane(
+  pane_id: String,
+  mode: Mode,
+  explicit_agent: Option(String),
+) -> Nil {
+  use <- bool.guard(when: !is_valid_pane(pane_id), return: Nil)
+  let input = case mode {
+    ModeClear -> HookInput("", "", "")
+    ModeBind -> parse_hook_input(proc.read_stdin())
+  }
+  let current = tmux.show_pane_option(pane_id, opt_name)
+  let auto_name = tmux.show_pane_option(pane_id, opt_auto)
+  let env_session = envoy.get("CLAUDE_CODE_SESSION_ID") |> option.from_result
+  plan(
+    mode,
+    explicit_agent,
+    pane_id,
+    current,
+    auto_name,
+    input,
+    env_session,
+    reeds_name.name_for,
+  )
+  |> apply_action(pane_id, _)
+}
+
+fn apply_action(pane_id: String, action: Action) -> Nil {
+  case action {
+    Noop -> Nil
+    Clear(unset_name) -> clear_pane_options(pane_id, unset_name)
+    Bind(name) -> {
+      let _ = tmux.set_pane_option(pane_id, opt_name, name)
+      let _ = tmux.set_pane_option(pane_id, opt_auto, name)
+      Nil
+    }
+  }
+}
+
+fn clear_pane_options(pane_id: String, unset_name: Bool) -> Nil {
+  case unset_name {
+    True -> {
+      let _ = tmux.unset_pane_option(pane_id, opt_name)
+      Nil
+    }
+    False -> Nil
+  }
+  let _ = tmux.unset_pane_option(pane_id, opt_auto)
+  Nil
+}
+
+pub fn parse_args(
+  args: List(String),
+) -> Result(#(Mode, Option(String)), String) {
   parse_args_loop(args, ModeBind, None)
 }
 
@@ -93,12 +114,19 @@ fn parse_args_loop(
   args: List(String),
   mode: Mode,
   agent: Option(String),
-) -> #(Mode, Option(String)) {
+) -> Result(#(Mode, Option(String)), String) {
   case args {
-    [] -> #(mode, agent)
+    [] -> Ok(#(mode, agent))
     ["--clear", ..rest] -> parse_args_loop(rest, ModeClear, agent)
-    ["--agent", value, ..rest] -> parse_args_loop(rest, mode, Some(value))
-    [_, ..rest] -> parse_args_loop(rest, mode, agent)
+    ["--agent"] -> Error("missing value for --agent")
+    ["--agent", value, ..rest] -> {
+      use <- bool.guard(
+        when: string.trim(value) == "",
+        return: Error("missing value for --agent"),
+      )
+      parse_args_loop(rest, mode, Some(value))
+    }
+    [arg, ..] -> Error("unknown argument: " <> arg)
   }
 }
 
@@ -166,41 +194,66 @@ pub fn plan(
   env_session: Option(String),
   derive_name: fn(String) -> String,
 ) -> Action {
-  case is_valid_pane(pane_id) {
-    False -> Noop
-    True ->
-      case mode == ModeClear || input.event == "SessionEnd" {
-        True -> {
-          let unset_name = case current_name, auto_name {
-            Some(c), Some(a) if c == a && a != "" -> True
-            _, _ -> False
-          }
-          case auto_name {
-            Some(_) -> Clear(unset_name:)
-            None -> Noop
-          }
-        }
-        False ->
-          case current_name, auto_name {
-            // Preserve manual `tmux set -p @reeds_name ...` overrides.
-            Some(c), Some(a) if c != "" && c != a -> Noop
-            Some(c), None if c != "" -> Noop
-            _, _ -> {
-              let agent = resolve_agent(explicit_agent, input, env_session)
-              let seed = resolve_seed(pane_id, input, env_session)
-              let suffix = case
-                reeds_name.sanitize_segment(derive_name(seed), 48)
-              {
-                "" -> "p" <> string.drop_start(pane_id, 1)
-                clean -> clean
-              }
-              case reeds_name.sanitize_segment(agent <> "-" <> suffix, 48) {
-                "" -> Noop
-                name -> Bind(name:)
-              }
-            }
-          }
-      }
+  use <- bool.guard(when: !is_valid_pane(pane_id), return: Noop)
+  case mode == ModeClear || input.event == "SessionEnd" {
+    True -> plan_clear(current_name, auto_name)
+    False ->
+      plan_bind(
+        explicit_agent,
+        pane_id,
+        current_name,
+        auto_name,
+        input,
+        env_session,
+        derive_name,
+      )
+  }
+}
+
+fn plan_clear(
+  current_name: Option(String),
+  auto_name: Option(String),
+) -> Action {
+  case auto_name {
+    None -> Noop
+    Some(a) -> Clear(unset_name: current_name == Some(a) && a != "")
+  }
+}
+
+fn plan_bind(
+  explicit_agent: Option(String),
+  pane_id: String,
+  current_name: Option(String),
+  auto_name: Option(String),
+  input: HookInput,
+  env_session: Option(String),
+  derive_name: fn(String) -> String,
+) -> Action {
+  use <- bool.guard(
+    when: has_manual_override(current_name, auto_name),
+    return: Noop,
+  )
+  let agent = resolve_agent(explicit_agent, input, env_session)
+  let seed = resolve_seed(pane_id, input, env_session)
+  let suffix = case reeds_name.sanitize_segment(derive_name(seed), 48) {
+    "" -> "p" <> string.drop_start(pane_id, 1)
+    clean -> clean
+  }
+  case reeds_name.sanitize_segment(agent <> "-" <> suffix, 48) {
+    "" -> Noop
+    name -> Bind(name:)
+  }
+}
+
+fn has_manual_override(
+  current_name: Option(String),
+  auto_name: Option(String),
+) -> Bool {
+  // Preserve manual `tmux set -p @reeds_name ...` overrides.
+  case current_name, auto_name {
+    Some(c), Some(a) if c != "" && c != a -> True
+    Some(c), None if c != "" -> True
+    _, _ -> False
   }
 }
 

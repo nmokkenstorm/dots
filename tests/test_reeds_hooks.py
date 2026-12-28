@@ -1,4 +1,4 @@
-"""reeds-name, reeds-pane-bind, and reeds-claude-hooks: tmux pane identity and hook wiring."""
+"""reeds-pane-bind: tmux pane identity and hook wiring."""
 
 import json
 import os
@@ -11,9 +11,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-REEDS_NAME = ROOT / "bin" / "reeds-name"
 REEDS_PANE_BIND = ROOT / "bin" / "reeds-pane-bind"
-REEDS_CLAUDE_HOOKS = ROOT / "bin" / "reeds-claude-hooks"
 
 
 def make_fake_tmux(tmp_path: Path, state: dict[str, str]) -> tuple[Path, Path]:
@@ -52,12 +50,6 @@ elif args[:3] == ["set-option", "-puq", "-t"]:
 
 
 class ReedsHooksTests(unittest.TestCase):
-    def test_reeds_name_is_deterministic_valid_segment(self):
-        out1 = subprocess.check_output([str(REEDS_NAME), "session-123"], text=True).strip()
-        out2 = subprocess.check_output([str(REEDS_NAME), "session-123"], text=True).strip()
-        self.assertEqual(out1, out2)
-        self.assertRegex(out1, r"^[a-z0-9_-]+$")
-
     def test_pane_bind_sets_and_clears_auto_name(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
@@ -120,30 +112,6 @@ class ReedsHooksTests(unittest.TestCase):
             )
             state = json.loads(state_file.read_text(encoding="utf-8"))
             self.assertEqual(state, {"@reeds_name": "crate"})
-
-    def test_reeds_claude_hooks_merges_idempotently(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            settings_path = Path(tmp) / "settings.json"
-            initial = {
-                "env": {"REEDS_SENDER": "claude-main"},
-                "hooks": {
-                    "Stop": [{"matcher": "", "hooks": [{"type": "command", "command": "peon.sh"}]}]
-                },
-            }
-            settings_path.write_text(json.dumps(initial), encoding="utf-8")
-
-            subprocess.run([str(REEDS_CLAUDE_HOOKS), str(settings_path)], check=True)
-            first = json.loads(settings_path.read_text(encoding="utf-8"))
-            self.assertEqual(first["env"]["REEDS_PREFIX"], "claude")
-            self.assertEqual(first["env"]["REEDS_PERM_TIMEOUT"], "120")
-            self.assertEqual(len(first["hooks"]["Stop"]), 2)
-            self.assertEqual(len(first["hooks"]["PermissionRequest"]), 1)
-            self.assertEqual(len(first["hooks"]["SessionStart"]), 1)
-            self.assertEqual(len(first["hooks"]["SessionEnd"]), 1)
-
-            subprocess.run([str(REEDS_CLAUDE_HOOKS), str(settings_path)], check=True)
-            second = json.loads(settings_path.read_text(encoding="utf-8"))
-            self.assertEqual(first, second)
 
 
 if __name__ == "__main__":

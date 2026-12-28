@@ -6,6 +6,6 @@ ship="$(dirname "$(dirname "$self")")/gleam/build/erlang-shipment"
 [ -d "$ship" ] || { echo "reeds-pane-bind: not built; run install.sh or (cd gleam && gleam export erlang-shipment)" >&2; exit 1; }
 export HOME="${HOME:-/tmp}"
 if [ -t 0 ]; then
-  exec erl -pa "$ship"/*/ebin -noshell -eval 'reeds_pane_bind:main(), erlang:halt().' -extra "$@" </dev/null
+  exec </dev/null
 fi
 exec erl -pa "$ship"/*/ebin -noshell -eval 'reeds_pane_bind:main(), erlang:halt().' -extra "$@"

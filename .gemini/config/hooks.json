@@ -26,7 +26,7 @@
     "SessionStart": [
       {
         "type": "command",
-        "command": "command -v reeds-pane-bind >/dev/null 2>&1 && reeds-pane-bind --agent agy || printf '{}\\n'",
+        "command": "if command -v reeds-pane-bind >/dev/null 2>&1; then reeds-pane-bind --agent agy; else printf '{}\\n'; fi",
         "timeout": 5
       }
     ],
@@ -36,7 +36,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "command -v reeds-hook-agy-perm >/dev/null 2>&1 && REEDS_PERM_TIMEOUT=${REEDS_PERM_TIMEOUT:-120} reeds-hook-agy-perm || printf '{\"decision\":\"ask\"}\\n'",
+            "command": "if command -v reeds-hook-agy-perm >/dev/null 2>&1; then REEDS_PERM_TIMEOUT=${REEDS_PERM_TIMEOUT:-120} reeds-hook-agy-perm; else printf '{\"decision\":\"ask\"}\\n'; fi",
             "timeout": 130
           }
         ]
@@ -45,7 +45,7 @@
     "Stop": [
       {
         "type": "command",
-        "command": "command -v reeds-hook-chat-stop >/dev/null 2>&1 && reeds-hook-chat-stop || printf '{}\\n'",
+        "command": "if command -v reeds-hook-chat-stop >/dev/null 2>&1; then reeds-hook-chat-stop; else printf '{}\\n'; fi",
         "timeout": 10
       }
     ]
