@@ -128,15 +128,18 @@ pub fn reeds_claude_hooks_merges_idempotently_test() {
 pub fn reeds_task_hook_repo_and_project_plan_test() {
   let info =
     reeds_task_hook.derive_repo_info(
-      "/Users/niels/Developer/mokkenstorm-dev/reeds/main",
-      Some("/Users/niels/Developer/mokkenstorm-dev/reeds/main"),
+      "/Users/niels/Developer/mokkenstorm-dev/reeds/.worktrees/feat-a",
+      Some("/Users/niels/Developer/mokkenstorm-dev/reeds/.worktrees/feat-a"),
       Some("/Users/niels/Developer/mokkenstorm-dev/reeds"),
-      Some("main"),
+      Some("feat-a"),
       Some("git@github.com:nmokkenstorm/reeds.git"),
       "/Users/niels",
     )
   assert info.slug == "reeds"
+  assert info.is_repo
   assert info.repo == Some("nmokkenstorm/reeds")
+  assert info.worktree == Some("/Users/niels/Developer/mokkenstorm-dev/reeds")
+  assert info.short_cwd == "~/Developer/mokkenstorm-dev/reeds/.worktrees/feat-a"
   assert info.prefixes == ["gh.pr.reeds", "gh.run.reeds", "task.reeds"]
 
   // Missing project is created with default_agent and chat_topic
@@ -171,13 +174,13 @@ pub fn reeds_task_hook_repo_and_project_plan_test() {
     "\"chat_topic\":\"chat.agy-wise-knudsen\"",
   )
 
-  // Existing project whose default_agent is currently online is not overwritten
+  // Existing project whose default_agent is currently online is shared without overwriting
   let online = [
     ExistingProject(
       slug: "reeds",
       name: "reeds",
       repo: Some("nmokkenstorm/reeds"),
-      worktree: Some("/Users/niels/Developer/mokkenstorm-dev/reeds/main"),
+      worktree: Some("/Users/niels/Developer/mokkenstorm-dev/reeds"),
       prefixes: ["gh.pr.reeds"],
       default_agent: Some("claude-bright-monica"),
       chat_topic: "chat.claude-bright-monica",
@@ -187,10 +190,72 @@ pub fn reeds_task_hook_repo_and_project_plan_test() {
       "claude-bright-monica",
     ])
     == None
+
+  // Even the bound agent itself does not overwrite project root worktree on a different worktree pane
+  assert reeds_task_hook.plan_project(info, "claude-bright-monica", online, [
+      "claude-bright-monica",
+    ])
+    == None
+
+  // Non-git parent folders fall back to shared misc without default_agent churn
+  let misc =
+    reeds_task_hook.derive_repo_info(
+      "/Users/niels/Developer/mokkenstorm-dev",
+      None,
+      None,
+      None,
+      None,
+      "/Users/niels",
+    )
+  assert misc.slug == "misc"
+  assert !misc.is_repo
+  assert misc.worktree == None
+  assert misc.short_cwd == "~/Developer/mokkenstorm-dev"
+  assert misc.prefixes == ["task.misc"]
+
+  let assert Some(misc_pub) =
+    reeds_task_hook.plan_project(misc, "agy-swift-teriann", [], [])
+  assert misc_pub.topic == "reeds.project.misc"
+  assert !string.contains(misc_pub.body_json, "\"default_agent\"")
+  assert string.contains(misc_pub.body_json, "\"chat_topic\":\"chat.misc\"")
+
+  let misc_existing = [
+    ExistingProject(
+      slug: "misc",
+      name: "misc",
+      repo: None,
+      worktree: None,
+      prefixes: ["task.misc"],
+      default_agent: None,
+      chat_topic: "chat.misc",
+    ),
+  ]
+  assert reeds_task_hook.plan_project(
+      misc,
+      "agy-lucid-jared",
+      misc_existing,
+      [],
+    )
+    == None
+
+  // Tangled DID-only remote does not emit tg.pr.didplc... prefixes
+  assert reeds_task_hook.parse_remote(
+      "git@tangled.org:did:plc:b3nregwt745h6xytpqmmavpi",
+    )
+    == #(None, [])
 }
 
 pub fn reeds_task_hook_task_plan_test() {
-  let info = RepoInfo("crate", None, Some("/repo/crate"), Some("main"), [])
+  let info =
+    RepoInfo(
+      "crate",
+      True,
+      None,
+      Some("/repo/crate"),
+      Some("main"),
+      "~/repo/crate",
+      [],
+    )
   let running =
     reeds_task_hook.plan_task(
       HookPayload("PreInvocation", "", "c1", "/repo/crate", "please fix login"),
@@ -205,6 +270,8 @@ pub fn reeds_task_hook_task_plan_test() {
   assert title == "fix login"
   assert string.contains(body, "\"state\":\"running\"")
   assert string.contains(body, "\"tmux_pane\":\"%19\"")
+  assert string.contains(body, "\"branch\":\"main\"")
+  assert string.contains(body, "\"cwd\":\"~/repo/crate\"")
 
   // Stop preserves stored title when prompt is empty (Claude Stop) and marks waiting
   let waiting =
@@ -219,6 +286,33 @@ pub fn reeds_task_hook_task_plan_test() {
   let assert reeds_task_hook.PublishTask(_, stop_body, "status", "fix login") =
     waiting
   assert string.contains(stop_body, "\"state\":\"waiting\"")
+
+  // Misc tasks use short cwd as fallback title when no prompt arrived yet
+  let misc_info =
+    RepoInfo("misc", False, None, None, None, "~/Developer/mokkenstorm-dev", [
+      "task.misc",
+    ])
+  let assert reeds_task_hook.PublishTask(
+    "task.misc.agy-swift-teriann",
+    misc_body,
+    "status",
+    "~/Developer/mokkenstorm-dev",
+  ) =
+    reeds_task_hook.plan_task(
+      HookPayload(
+        "SessionStart",
+        "",
+        "c2",
+        "/Users/niels/Developer/mokkenstorm-dev",
+        "",
+      ),
+      Some("%1"),
+      "agy-swift-teriann",
+      misc_info,
+      None,
+      None,
+    )
+  assert string.contains(misc_body, "\"cwd\":\"~/Developer/mokkenstorm-dev\"")
 
   // SessionEnd tombstones active task topic
   assert reeds_task_hook.plan_task(

@@ -52,9 +52,11 @@ pub type ExistingProject {
 pub type RepoInfo {
   RepoInfo(
     slug: String,
+    is_repo: Bool,
     repo: Option(String),
     worktree: Option(String),
     branch: Option(String),
+    short_cwd: String,
     prefixes: List(String),
   )
 }
@@ -230,8 +232,19 @@ pub fn plan_project(
   online_agents: List(String),
 ) -> Option(ProjectPublish) {
   let found = list.find(existing, fn(p) { p.slug == repo.slug })
-  case found {
-    Error(Nil) ->
+  case found, repo.is_repo {
+    Error(Nil), False ->
+      Some(build_project_publish(
+        slug: repo.slug,
+        name: repo.slug,
+        repo: None,
+        worktree: None,
+        prefixes: repo.prefixes,
+        default_agent: None,
+        chat_topic: "chat." <> repo.slug,
+      ))
+    Ok(_), False -> None
+    Error(Nil), True ->
       Some(build_project_publish(
         slug: repo.slug,
         name: repo.slug,
@@ -241,17 +254,20 @@ pub fn plan_project(
         default_agent: Some(agent_id),
         chat_topic: "chat." <> agent_id,
       ))
-    Ok(proj) -> {
+    Ok(proj), True -> {
       let agent_online = case proj.default_agent {
         Some(a) -> list.contains(online_agents, a)
         None -> False
       }
-      let should_bind = case proj.default_agent {
+      let missing_metadata =
+        { proj.worktree == None && repo.worktree != None }
+        || { proj.repo == None && repo.repo != None }
+      let should_publish = case proj.default_agent {
         None -> True
-        Some(a) if a == agent_id -> proj.worktree != repo.worktree
+        Some(a) if a == agent_id -> missing_metadata
         Some(_) -> !agent_online
       }
-      case should_bind {
+      case should_publish {
         False -> None
         True -> {
           let merged_repo = option.or(proj.repo, repo.repo)
@@ -259,14 +275,18 @@ pub fn plan_project(
             [] -> repo.prefixes
             existing_prefixes -> existing_prefixes
           }
+          let bound_agent = case proj.default_agent {
+            Some(a) if a != agent_id && agent_online -> a
+            _ -> agent_id
+          }
           Some(build_project_publish(
             slug: proj.slug,
             name: proj.name,
             repo: merged_repo,
-            worktree: option.or(repo.worktree, proj.worktree),
+            worktree: option.or(proj.worktree, repo.worktree),
             prefixes: merged_prefixes,
-            default_agent: Some(agent_id),
-            chat_topic: "chat." <> agent_id,
+            default_agent: Some(bound_agent),
+            chat_topic: "chat." <> bound_agent,
           ))
         }
       }
@@ -327,16 +347,25 @@ pub fn plan_task(
         _ -> "waiting"
       }
       let title = resolve_task_title(payload.prompt, current_title, repo)
-      let summary = build_summary(state, repo.branch)
+      let summary = build_summary(state, repo)
       let fields = [
         #("title", json.string(title)),
         #("state", json.string(state)),
         #("summary", json.string(summary)),
         #("agent", json.string(agent_id)),
       ]
+      let with_cwd = case string.trim(repo.short_cwd) {
+        "" -> fields
+        cwd -> list.append(fields, [#("cwd", json.string(cwd))])
+      }
+      let with_branch = case repo.branch {
+        Some(b) if b != "" ->
+          list.append(with_cwd, [#("branch", json.string(b))])
+        _ -> with_cwd
+      }
       let with_pane = case pane {
-        Some(p) -> list.append(fields, [#("tmux_pane", json.string(p))])
-        None -> fields
+        Some(p) -> list.append(with_branch, [#("tmux_pane", json.string(p))])
+        None -> with_branch
       }
       PublishTask(
         topic: topic,
@@ -360,22 +389,24 @@ fn resolve_task_title(
       case current_title {
         Some(existing) if existing != "" -> existing
         _ ->
-          case repo.branch {
-            Some(b) -> repo.slug <> " (" <> b <> ")"
-            None -> repo.slug
+          case repo.is_repo, repo.branch {
+            False, _ if repo.short_cwd != "" -> repo.short_cwd
+            _, Some(b) if b != "" -> repo.slug <> " (" <> b <> ")"
+            _, _ -> repo.slug
           }
       }
   }
 }
 
-fn build_summary(state: String, branch: Option(String)) -> String {
+fn build_summary(state: String, repo: RepoInfo) -> String {
   let prefix = case state {
     "running" -> "working"
     _ -> "waiting"
   }
-  case branch {
-    Some(b) if b != "" -> prefix <> " on " <> b
-    _ -> prefix
+  case repo.branch, repo.short_cwd {
+    Some(b), _ if b != "" -> prefix <> " on " <> b
+    _, cwd if !repo.is_repo && cwd != "" -> prefix <> " in " <> cwd
+    _, _ -> prefix
   }
 }
 
@@ -452,28 +483,57 @@ pub fn derive_repo_info(
   remote_url: Option(String),
   home: String,
 ) -> RepoInfo {
-  let worktree = option.or(git_top, non_empty_opt(cwd))
-  let raw_name = case git_common_parent, git_top {
-    Some(common), _ -> env.base_name(common)
-    None, Some(top) -> env.base_name(top)
-    None, None ->
-      case cwd == home && home != "" {
-        True -> "home"
-        False -> env.base_name(cwd)
+  let short_cwd = shorten_home(cwd, home)
+  let repo_root = option.or(git_common_parent, git_top)
+  case repo_root {
+    None ->
+      RepoInfo(
+        slug: "misc",
+        is_repo: False,
+        repo: None,
+        worktree: None,
+        branch: None,
+        short_cwd:,
+        prefixes: ["task.misc"],
+      )
+    Some(root) -> {
+      let raw_name = env.base_name(root)
+      let slug = case reeds_name.sanitize_segment(raw_name, 48) {
+        "" -> "misc"
+        clean -> clean
       }
+      let #(repo, remote_prefixes) = case remote_url {
+        Some(url) -> parse_remote(url)
+        None -> #(None, [])
+      }
+      let prefixes =
+        list.append(remote_prefixes, ["task." <> slug])
+        |> list.unique
+      RepoInfo(
+        slug:,
+        is_repo: True,
+        repo:,
+        worktree: Some(root),
+        branch:,
+        short_cwd:,
+        prefixes:,
+      )
+    }
   }
-  let slug = case reeds_name.sanitize_segment(raw_name, 48) {
-    "" -> "workspace"
-    clean -> clean
+}
+
+pub fn shorten_home(cwd: String, home: String) -> String {
+  let clean_cwd = string.trim(cwd)
+  let clean_home = string.trim(home)
+  case clean_home != "" {
+    True if clean_cwd == clean_home -> "~"
+    True ->
+      case string.starts_with(clean_cwd, clean_home <> "/") {
+        True -> "~" <> string.drop_start(clean_cwd, string.length(clean_home))
+        False -> clean_cwd
+      }
+    False -> clean_cwd
   }
-  let #(repo, remote_prefixes) = case remote_url {
-    Some(url) -> parse_remote(url)
-    None -> #(None, [])
-  }
-  let prefixes =
-    list.append(remote_prefixes, ["task." <> slug])
-    |> list.unique
-  RepoInfo(slug:, repo:, worktree:, branch:, prefixes:)
 }
 
 pub fn parse_remote(url: String) -> #(Option(String), List(String)) {
@@ -500,17 +560,24 @@ pub fn parse_remote(url: String) -> #(Option(String), List(String)) {
     Error(Nil) -> #(None, [])
     Ok(#(host, path)) -> {
       let clean_path = string.trim(path)
-      let repo_slug =
-        env.base_name(clean_path) |> reeds_name.sanitize_segment(48)
+      let raw_repo = env.base_name(clean_path)
+      let repo_slug = case string.starts_with(raw_repo, "did:") {
+        True -> ""
+        False -> reeds_name.sanitize_segment(raw_repo, 48)
+      }
       case string.lowercase(host) {
         "github.com" -> #(Some(clean_path), case repo_slug {
           "" -> []
           r -> ["gh.pr." <> r, "gh.run." <> r]
         })
-        "tangled.org" -> #(Some("tangled.org/" <> clean_path), case repo_slug {
-          "" -> []
-          r -> ["tg.pr." <> r, "tg.pipe." <> r]
-        })
+        "tangled.org" ->
+          case string.starts_with(clean_path, "did:") && repo_slug == "" {
+            True -> #(None, [])
+            False -> #(Some("tangled.org/" <> clean_path), case repo_slug {
+              "" -> []
+              r -> ["tg.pr." <> r, "tg.pipe." <> r]
+            })
+          }
         h ->
           case string.contains(h, "gitlab") {
             True -> #(Some(clean_path), case repo_slug {
@@ -527,15 +594,59 @@ pub fn parse_remote(url: String) -> #(Option(String), List(String)) {
 fn inspect_repo(cwd: String) -> RepoInfo {
   let home = envoy.get("HOME") |> result.unwrap("")
   let git_top = git_rev_parse(cwd, ["--show-toplevel"])
-  let git_common_parent = case git_top {
-    None -> None
-    Some(_) ->
-      git_rev_parse(cwd, ["--path-format=absolute", "--git-common-dir"])
-      |> option.then(parent_dir)
+  case git_top {
+    Some(_) -> {
+      let git_common_parent =
+        git_rev_parse(cwd, ["--path-format=absolute", "--git-common-dir"])
+        |> option.then(parent_dir)
+      let branch = git_output(cwd, ["branch", "--show-current"])
+      let remote_url = git_output(cwd, ["remote", "get-url", "origin"])
+      derive_repo_info(
+        cwd,
+        git_top,
+        git_common_parent,
+        branch,
+        remote_url,
+        home,
+      )
+    }
+    None ->
+      case find_bare_container(cwd) {
+        Some(#(container_root, bare_dir)) -> {
+          let remote_url = git_output(bare_dir, ["remote", "get-url", "origin"])
+          derive_repo_info(
+            cwd,
+            None,
+            Some(container_root),
+            None,
+            remote_url,
+            home,
+          )
+        }
+        None -> derive_repo_info(cwd, None, None, None, None, home)
+      }
   }
-  let branch = git_output(cwd, ["branch", "--show-current"])
-  let remote_url = git_output(cwd, ["remote", "get-url", "origin"])
-  derive_repo_info(cwd, git_top, git_common_parent, branch, remote_url, home)
+}
+
+fn find_bare_container(cwd: String) -> Option(#(String, String)) {
+  walk_bare_container(string.trim(cwd), 6)
+}
+
+fn walk_bare_container(dir: String, depth: Int) -> Option(#(String, String)) {
+  use <- bool.guard(depth <= 0 || dir == "" || dir == "/", None)
+  let bare = dir <> "/.bare"
+  case is_dir(bare) {
+    True -> Some(#(dir, bare))
+    False ->
+      case parent_dir(dir) {
+        Some(parent) -> walk_bare_container(parent, depth - 1)
+        None -> None
+      }
+  }
+}
+
+fn is_dir(path: String) -> Bool {
+  simplifile.is_directory(path) |> result.unwrap(False)
 }
 
 fn git_rev_parse(cwd: String, extra: List(String)) -> Option(String) {
