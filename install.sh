@@ -248,7 +248,9 @@ for tool in bar bar-lib bar-sys bar-pr bar-reeds bar-music bar-usage usage-repor
   ln -sf "$root/bin/$tool" ~/.local/bin/"$tool"
 done
 
-"$root/bin/reeds-claude-hooks"
+if [ -d "$root/gleam/build/erlang-shipment" ]; then
+  "$root/bin/reeds-claude-hooks"
+fi
 
 if [ "$os" = linux ] && [ "$(basename "$(getent passwd "$USER" | cut -d: -f7)")" != zsh ]; then
   echo "Switching login shell to zsh..."

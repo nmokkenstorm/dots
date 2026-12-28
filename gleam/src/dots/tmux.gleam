@@ -25,6 +25,25 @@ pub fn set_pane_option(pane_id: String, name: String, value: String) -> Int {
   )
 }
 
+pub fn show_pane_option(pane_id: String, name: String) -> Option(String) {
+  case proc.run_output("tmux", ["show-options", "-pqv", "-t", pane_id, name]) {
+    Ok(out) ->
+      case string.trim(out) {
+        "" -> None
+        clean -> Some(clean)
+      }
+    Error(_) -> None
+  }
+}
+
+pub fn unset_pane_option(pane_id: String, name: String) -> Int {
+  proc.run_status_timeout(
+    "tmux",
+    ["set-option", "-puq", "-t", pane_id, name],
+    2000,
+  )
+}
+
 pub fn passthrough_enabled() -> Bool {
   case in_tmux() {
     False -> False

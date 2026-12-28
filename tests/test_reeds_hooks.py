@@ -5,6 +5,7 @@ import os
 import re
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -21,7 +22,7 @@ def make_fake_tmux(tmp_path: Path, state: dict[str, str]) -> tuple[Path, Path]:
     log_file = tmp_path / "tmux.log"
     fake = tmp_path / "tmux"
     fake.write_text(
-        f"""#!/usr/bin/env python3
+        f"""#!{sys.executable}
 import json, sys
 from pathlib import Path
 

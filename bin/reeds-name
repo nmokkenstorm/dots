@@ -1,38 +1,8 @@
-#!/usr/bin/env bash
-#
-# Deterministic human-readable agent name from an arbitrary id.
-#
-#   reeds-name ef13c19c-0141-42be-9c3b-6dbdcfe9e0f4  ->  quiet-marlena
-#
-# Same id always gives the same name, so a session keeps its name across the
-# many shells a Claude session spawns. Adjectives are curated because
-# /usr/share/dict/words is Webster's 2nd and yields "podical" and "higgaion";
-# the names come from /usr/share/dict/propernames, which is real first names.
-set -euo pipefail
-
-id="${1:?usage: reeds-name <id>}"
-names=/usr/share/dict/propernames
-
-adjectives=(
-  amber brisk calm clever copper crisp dapper eager fleet gentle
-  glad golden hardy keen lucid mellow merry nimble noble patient
-  polite prompt quiet rapid ruddy sage sharp silent sleek solid
-  spry stark steady stout sunny swift tidy trusty vivid warm
-  wise witty zesty bold brave bright candid civil frank plucky
-)
-
-hash_of() { printf %s "$1" | cksum | cut -d' ' -f1; }
-
-adj=${adjectives[$(( $(hash_of "$id") % ${#adjectives[@]} ))]}
-
-if [[ -r $names ]]; then
-  count=$(wc -l < "$names")
-  line=$(( $(hash_of "seed:$id") % count + 1 ))
-  noun=$(sed -n "${line}p" "$names" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-')
-else
-  noun=$(( $(hash_of "seed:$id") % 1000 ))
-fi
-
-[ -n "$noun" ] || noun=$(( $(hash_of "seed:$id") % 1000 ))
-
-printf '%s-%s\n' "$adj" "$noun"
+#!/bin/sh
+# reeds-name: deterministic human-readable agent name in gleam/, run from its erlang-shipment.
+set -eu
+self=$(readlink -f "$0")
+ship="$(dirname "$(dirname "$self")")/gleam/build/erlang-shipment"
+[ -d "$ship" ] || { echo "reeds-name: not built; run install.sh or (cd gleam && gleam export erlang-shipment)" >&2; exit 1; }
+export HOME="${HOME:-/tmp}"
+exec erl -pa "$ship"/*/ebin -noshell -eval 'reeds_name:main(), erlang:halt().' -extra "$@"

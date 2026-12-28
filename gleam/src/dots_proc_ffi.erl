@@ -20,7 +20,8 @@
     extract_json_object/2,
     json_update_list/3,
     json_set_record_origin/2,
-    json_extract_record/1
+    json_extract_record/1,
+    merge_claude_settings/3
 ]).
 
 pid() -> unicode:characters_to_binary(os:getpid()).
@@ -335,3 +336,95 @@ connect_unix(PathBin, Timeout) ->
     catch _:_ ->
         {error, failed}
     end.
+
+%% Idempotently merge default env keys and hook entries into Claude settings.json,
+%% preserving all unrelated settings and formatting with 2-space indentation.
+merge_claude_settings(RawBin, EnvDefaultsBin, HookSpecsBin) ->
+    try
+        Root0 = decode_map(RawBin),
+        EnvDefaults = decode_map(EnvDefaultsBin),
+        HookSpecs = json:decode(HookSpecsBin),
+        {Env1, EnvChanged} = merge_env_defaults(maps:get(<<"env">>, Root0, #{}), EnvDefaults),
+        {Hooks1, HooksChanged} = merge_hook_specs(maps:get(<<"hooks">>, Root0, #{}), HookSpecs),
+        case EnvChanged orelse HooksChanged of
+            false -> {ok, {error, nil}};
+            true ->
+                Root1 = Root0#{<<"env">> => Env1, <<"hooks">> => Hooks1},
+                Formatted = iolist_to_binary([encode_pretty(Root1, 0), <<"\n">>]),
+                {ok, {ok, Formatted}}
+        end
+    catch _:Reason ->
+        {error, fmt_err(Reason)}
+    end.
+
+decode_map(Bin) ->
+    case json:decode(Bin) of
+        M when is_map(M) -> M;
+        _ -> erlang:error(expected_json_object)
+    end.
+
+merge_env_defaults(Env0, Defaults) when is_map(Env0) ->
+    maps:fold(fun(K, V, {Acc, Changed}) ->
+        case maps:is_key(K, Acc) of
+            true -> {Acc, Changed};
+            false -> {Acc#{K => V}, true}
+        end
+    end, {Env0, false}, Defaults);
+merge_env_defaults(Other, _Defaults) ->
+    {Other, false}.
+
+merge_hook_specs(Hooks0, Specs) when is_map(Hooks0), is_list(Specs) ->
+    lists:foldl(fun(Spec, {Acc, Changed}) ->
+        Event = maps:get(<<"event">>, Spec),
+        Marker = maps:get(<<"marker">>, Spec),
+        Entry = maps:get(<<"entry">>, Spec),
+        Groups0 = maps:get(Event, Acc, []),
+        case is_list(Groups0) andalso not has_hook_marker(Groups0, Marker) of
+            true -> {Acc#{Event => Groups0 ++ [Entry]}, true};
+            false -> {Acc, Changed}
+        end
+    end, {Hooks0, false}, Specs);
+merge_hook_specs(Other, _Specs) ->
+    {Other, false}.
+
+has_hook_marker(Groups, Marker) ->
+    lists:any(fun(Group) ->
+        is_map(Group) andalso lists:any(fun(Hook) ->
+            is_map(Hook) andalso
+                case maps:get(<<"command">>, Hook, <<>>) of
+                    Cmd when is_binary(Cmd) -> binary:match(Cmd, Marker) =/= nomatch;
+                    _ -> false
+                end
+        end, maps:get(<<"hooks">>, Group, []))
+    end, Groups).
+
+encode_pretty(Map, Indent) when is_map(Map) ->
+    case maps:size(Map) of
+        0 -> <<"{}">>;
+        _ ->
+            Next = Indent + 2,
+            Pad = indent_spaces(Next),
+            ClosePad = indent_spaces(Indent),
+            Keys = lists:sort(maps:keys(Map)),
+            Pairs = lists:map(fun(K) ->
+                [Pad, json:encode(K), <<": ">>, encode_pretty(maps:get(K, Map), Next)]
+            end, Keys),
+            [<<"{\n">>, lists:join(<<",\n">>, Pairs), <<"\n">>, ClosePad, <<"}">>]
+    end;
+encode_pretty(List, Indent) when is_list(List) ->
+    case List of
+        [] -> <<"[]">>;
+        _ ->
+            Next = Indent + 2,
+            Pad = indent_spaces(Next),
+            ClosePad = indent_spaces(Indent),
+            Items = lists:map(fun(Item) ->
+                [Pad, encode_pretty(Item, Next)]
+            end, List),
+            [<<"[\n">>, lists:join(<<",\n">>, Items), <<"\n">>, ClosePad, <<"]">>]
+    end;
+encode_pretty(Scalar, _Indent) ->
+    json:encode(Scalar).
+
+indent_spaces(N) ->
+    binary:copy(<<" ">>, N).

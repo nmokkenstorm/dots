@@ -78,3 +78,10 @@ pub fn format_fixed(value: Float, decimals: Int) -> String
 
 @external(erlang, "dots_proc_ffi", "extract_json_object")
 pub fn extract_json_object(raw: String, key: String) -> Result(String, Nil)
+
+@external(erlang, "dots_proc_ffi", "merge_claude_settings")
+pub fn merge_claude_settings(
+  raw_json: String,
+  env_defaults_json: String,
+  hook_specs_json: String,
+) -> Result(Result(String, Nil), String)
