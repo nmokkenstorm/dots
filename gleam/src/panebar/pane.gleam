@@ -82,6 +82,7 @@ fn parse_snapshot_line(line: String) -> Result(PaneSnapshot, Nil) {
       cmd,
       pr,
       usage,
+      ..
     ]
       if id != ""
     ->
@@ -198,9 +199,9 @@ fn maybe_clear_stale_usage(
   }
 }
 
-fn is_agent_command(cmd: String) -> Bool {
+pub fn is_agent_command(cmd: String) -> Bool {
   case string.lowercase(cmd) {
-    "claude" | "antigravity" | "agy" -> True
+    "claude" | "antigravity" | "agy" | "codex" -> True
     _ -> False
   }
 }

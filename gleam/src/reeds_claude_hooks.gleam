@@ -30,6 +30,27 @@ fn default_specs() -> List(HookSpec) {
       timeout: 5,
     ),
     HookSpec(
+      event: "SessionStart",
+      marker: "reeds-task-hook",
+      matcher: Some(""),
+      command: "if command -v reeds-task-hook >/dev/null 2>&1; then reeds-task-hook --agent claude; else printf '{}\\n'; fi",
+      timeout: 5,
+    ),
+    HookSpec(
+      event: "UserPromptSubmit",
+      marker: "reeds-task-hook",
+      matcher: Some(""),
+      command: "if command -v reeds-task-hook >/dev/null 2>&1; then reeds-task-hook --agent claude; else printf '{}\\n'; fi",
+      timeout: 5,
+    ),
+    HookSpec(
+      event: "SessionEnd",
+      marker: "reeds-task-hook",
+      matcher: Some(""),
+      command: "if command -v reeds-task-hook >/dev/null 2>&1; then reeds-task-hook --agent claude; else printf '{}\\n'; fi",
+      timeout: 5,
+    ),
+    HookSpec(
       event: "SessionEnd",
       marker: "reeds-pane-bind",
       matcher: Some(""),
@@ -49,6 +70,13 @@ fn default_specs() -> List(HookSpec) {
       matcher: Some(""),
       command: "if command -v reeds-hook-chat-stop >/dev/null 2>&1; then reeds-hook-chat-stop; else printf '{}\\n'; fi",
       timeout: 10,
+    ),
+    HookSpec(
+      event: "Stop",
+      marker: "reeds-task-hook",
+      matcher: Some(""),
+      command: "if command -v reeds-task-hook >/dev/null 2>&1; then reeds-task-hook --agent claude; else printf '{}\\n'; fi",
+      timeout: 5,
     ),
   ]
 }

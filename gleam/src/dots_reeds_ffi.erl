@@ -1,5 +1,12 @@
 -module(dots_reeds_ffi).
--export([publish/4, start_whispers/2, whispers_snapshot/1, parse_whispers_page/1]).
+-export([
+    publish/4,
+    start_whispers/2,
+    whispers_snapshot/1,
+    parse_whispers_page/1,
+    http_get/1,
+    post_whisper/4
+]).
 
 publish(TopicBin, BodyBin, KindBin, SenderBin) ->
     case os:find_executable("reeds") of
@@ -123,3 +130,45 @@ parse_whispers_page(RawBin) ->
 
 to_bin(V) when is_binary(V) -> V;
 to_bin(V) -> unicode:characters_to_binary(io_lib:format("~p", [V])).
+
+base_url() ->
+    case os:getenv("REEDS_URL") of
+        false -> "http://localhost:7333";
+        "" -> "http://localhost:7333";
+        V -> string:trim(V, trailing, "/")
+    end.
+
+auth_headers() ->
+    case os:getenv("REEDS_TOKEN") of
+        false -> [];
+        "" -> [];
+        Tok -> [{<<"authorization">>, unicode:characters_to_binary("Bearer " ++ Tok)}]
+    end.
+
+http_get(PathBin) ->
+    Url = unicode:characters_to_binary(base_url() ++ unicode:characters_to_list(PathBin)),
+    case atproto_httpc_ffi:send(<<"get">>, Url, auth_headers(), <<>>, 1500, 1048576) of
+        {ok, {Status, _Headers, Body}} when Status >= 200, Status < 300 ->
+            {ok, Body};
+        {ok, {Status, _Headers, _Body}} ->
+            {error, unicode:characters_to_binary("http " ++ integer_to_list(Status))};
+        {error, Reason} ->
+            {error, to_bin(Reason)}
+    end.
+
+post_whisper(TopicBin, BodyBin, KindBin, SenderBin) ->
+    EncodedTopic = uri_string:quote(unicode:characters_to_list(TopicBin)),
+    Url = unicode:characters_to_binary(base_url() ++ "/t/" ++ EncodedTopic),
+    Headers = [
+        {<<"content-type">>, <<"application/json">>},
+        {<<"x-reeds-sender">>, SenderBin},
+        {<<"x-reeds-kind">>, KindBin}
+    ] ++ auth_headers(),
+    case atproto_httpc_ffi:send(<<"post">>, Url, Headers, BodyBin, 1500, 65536) of
+        {ok, {Status, _Headers, _Resp}} when Status >= 200, Status < 300 ->
+            {ok, nil};
+        {ok, {Status, _Headers, _Resp}} ->
+            {error, unicode:characters_to_binary("http " ++ integer_to_list(Status))};
+        {error, Reason} ->
+            {error, to_bin(Reason)}
+    end.

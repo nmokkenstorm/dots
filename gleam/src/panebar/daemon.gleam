@@ -10,6 +10,7 @@ import gleam/string
 import panebar/config
 import panebar/git
 import panebar/pane.{type PathData, PathData}
+import panebar/reeds_reaper
 import panebar/sys
 import panebar/window.{WindowPane}
 import simplifile
@@ -17,7 +18,7 @@ import simplifile
 const interval_ms = 2500
 
 const list_format =
-  "#{pane_id}\t#{window_id}\t#{window_name}\t#{automatic-rename}\t#{@pb_auto_name}\t#{pane_title}\t#{host}\t#{pane_current_path}\t#{pane_current_command}\t#{@pb_color}\t#{@pb_text}\t#{@pb_prefix}\t#{@pb_git}\t#{@pb_dir}\t#{@pb_cmd}\t#{@pb_pr}\t#{@pb_usage}"
+  "#{pane_id}\t#{window_id}\t#{window_name}\t#{automatic-rename}\t#{@pb_auto_name}\t#{pane_title}\t#{host}\t#{pane_current_path}\t#{pane_current_command}\t#{@pb_color}\t#{@pb_text}\t#{@pb_prefix}\t#{@pb_git}\t#{@pb_dir}\t#{@pb_cmd}\t#{@pb_pr}\t#{@pb_usage}\t#{@reeds_name}\t#{@reeds_auto_name}\t#{@reeds_task_topic}"
 
 pub fn state_dir() -> String {
   let base = case envoy.get("XDG_STATE_HOME") {
@@ -37,7 +38,7 @@ pub fn run() -> Nil {
     Error("already running") -> Nil
     Error(reason) ->
       io.println_error("panebar: cannot take the daemon lock: " <> reason)
-    Ok(_lock) -> loop()
+    Ok(_lock) -> loop(dict.new())
   }
 }
 
@@ -49,10 +50,19 @@ pub fn status() -> String {
 }
 
 pub fn tick() -> Nil {
+  let _ = tick_with(dict.new())
+  Nil
+}
+
+fn tick_with(
+  tracked_reeds: dict.Dict(String, String),
+) -> dict.Dict(String, String) {
   case sys.run_output("tmux", ["list-panes", "-a", "-F", list_format]) {
-    Error(_) -> Nil
+    Error(_) -> tracked_reeds
     Ok(output) -> {
       let panes = pane.parse_snapshots(output)
+      let reeds_panes = reeds_reaper.parse_reeds_panes(output)
+      let reap = reeds_reaper.plan_reap(tracked_reeds, reeds_panes)
       let unique_paths =
         panes
         |> list.map(fn(p) { p.path })
@@ -88,12 +98,11 @@ pub fn tick() -> Nil {
         })
       let win_args = window.diff_window_args(window_panes)
 
-      let all_args = case pane_args, win_args {
-        [], [] -> []
-        [], w -> w
-        p, [] -> p
-        p, w -> list.flatten([p, [";"], w])
-      }
+      let all_args =
+        [pane_args, win_args, reap.tmux_args]
+        |> list.filter(fn(group) { group != [] })
+        |> list.intersperse([";"])
+        |> list.flatten
 
       case all_args {
         [] -> Nil
@@ -102,16 +111,18 @@ pub fn tick() -> Nil {
           Nil
         }
       }
+      reeds_reaper.publish_done_topics(reap.done_topics)
+      reap.next_tracked
     }
   }
 }
 
-fn loop() -> Nil {
+fn loop(tracked_reeds: dict.Dict(String, String)) -> Nil {
   case sys.run_status("tmux", ["has-session"]) {
     0 -> {
-      tick()
+      let next_tracked = tick_with(tracked_reeds)
       process.sleep(interval_ms)
-      loop()
+      loop(next_tracked)
     }
     _ -> Nil
   }

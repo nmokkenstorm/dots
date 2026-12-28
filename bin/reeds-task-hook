@@ -1,0 +1,11 @@
+#!/bin/sh
+# reeds-task-hook: publish reeds.project and task updates from agent hooks, run from gleam/'s erlang-shipment.
+set -eu
+self=$(readlink -f "$0")
+ship="$(dirname "$(dirname "$self")")/gleam/build/erlang-shipment"
+[ -d "$ship" ] || { echo "reeds-task-hook: not built; run install.sh or (cd gleam && gleam export erlang-shipment)" >&2; exit 1; }
+export HOME="${HOME:-/tmp}"
+if [ -t 0 ]; then
+  exec </dev/null
+fi
+exec erl -pa "$ship"/*/ebin -noshell -eval 'reeds_task_hook:main(), erlang:halt().' -extra "$@"
