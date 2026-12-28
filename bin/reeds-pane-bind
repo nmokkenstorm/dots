@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# Usage: reeds-pane-bind [--agent <name>] [--clear]
+# Bind or clear @reeds_name on the current tmux pane from hook stdin so reeds
+# tmux discovery and chat-stop hooks route to live agent sessions automatically.
+set -euo pipefail
+
+self_dir="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+
+emit_noop() {
+  printf '{}\n'
+  exit 0
+}
+
+sanitize_segment() {
+  printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-' | cut -c1-48
+}
+
+is_valid_pane() {
+  [[ "$1" =~ ^%[0-9]+$ ]]
+}
+
+read_hook_fields() {
+  local raw="$1"
+  local field="$2"
+  command -v jq >/dev/null 2>&1 || return 0
+  printf '%s' "$raw" | jq -r "$field // empty" 2>/dev/null || true
+}
+
+resolve_reeds_name_bin() {
+  if [ -x "$self_dir/reeds-name" ]; then
+    printf '%s\n' "$self_dir/reeds-name"
+  elif command -v reeds-name >/dev/null 2>&1; then
+    command -v reeds-name
+  fi
+}
+
+clear_pane_name() {
+  local pane="$1"
+  local current auto
+  current="$(tmux show-options -pqv -t "$pane" @reeds_name 2>/dev/null || true)"
+  auto="$(tmux show-options -pqv -t "$pane" @reeds_auto_name 2>/dev/null || true)"
+  if [ -n "$auto" ] && [ "$current" = "$auto" ]; then
+    tmux set-option -puq -t "$pane" @reeds_name 2>/dev/null || true
+  fi
+  tmux set-option -puq -t "$pane" @reeds_auto_name 2>/dev/null || true
+}
+
+bind_pane_name() {
+  local pane="$1"
+  local agent="$2"
+  local seed="$3"
+  local current auto name_bin suffix desired
+
+  current="$(tmux show-options -pqv -t "$pane" @reeds_name 2>/dev/null || true)"
+  auto="$(tmux show-options -pqv -t "$pane" @reeds_auto_name 2>/dev/null || true)"
+  # Preserve manual `tmux set -p @reeds_name ...` overrides.
+  if [ -n "$current" ] && [ "$current" != "$auto" ]; then
+    return 0
+  fi
+
+  name_bin="$(resolve_reeds_name_bin)"
+  if [ -n "$name_bin" ]; then
+    suffix="$("$name_bin" "$seed" 2>/dev/null || true)"
+  else
+    suffix=""
+  fi
+  suffix="$(sanitize_segment "$suffix")"
+  if [ -z "$suffix" ]; then
+    suffix="p${pane#%}"
+  fi
+
+  desired="$(sanitize_segment "${agent}-${suffix}")"
+  [ -n "$desired" ] || return 0
+
+  tmux set-option -pq -t "$pane" @reeds_name "$desired" 2>/dev/null || true
+  tmux set-option -pq -t "$pane" @reeds_auto_name "$desired" 2>/dev/null || true
+}
+
+main() {
+  local mode="bind"
+  local agent=""
+
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --clear)
+        mode="clear"
+        shift
+        ;;
+      --agent)
+        agent="${2:-}"
+        shift 2
+        ;;
+      *)
+        shift
+        ;;
+    esac
+  done
+
+  local raw_stdin=""
+  if [ ! -t 0 ]; then
+    raw_stdin="$(cat || true)"
+  fi
+
+  local pane="${TMUX_PANE:-}"
+  is_valid_pane "$pane" || emit_noop
+  command -v tmux >/dev/null 2>&1 || emit_noop
+
+  local hook_event session_id conversation_id
+  hook_event=""
+  session_id=""
+  conversation_id=""
+  if [ -n "$raw_stdin" ]; then
+    hook_event="$(read_hook_fields "$raw_stdin" '.hookEventName // .hook_event_name')"
+    session_id="$(read_hook_fields "$raw_stdin" '.session_id')"
+    conversation_id="$(read_hook_fields "$raw_stdin" '.conversationId')"
+  fi
+
+  if [ "$mode" = "clear" ] || [ "$hook_event" = "SessionEnd" ]; then
+    clear_pane_name "$pane"
+    emit_noop
+  fi
+
+  if [ -z "$agent" ]; then
+    if [ -n "$conversation_id" ]; then
+      agent="agy"
+    elif [ -n "$session_id" ] || [ -n "${CLAUDE_CODE_SESSION_ID:-}" ]; then
+      agent="claude"
+    else
+      agent="agent"
+    fi
+  fi
+  agent="$(sanitize_segment "$agent")"
+  [ -n "$agent" ] || agent="agent"
+
+  local seed="${session_id:-${conversation_id:-${CLAUDE_CODE_SESSION_ID:-pane-${pane#%}}}}"
+  bind_pane_name "$pane" "$agent" "$seed"
+  emit_noop
+}
+
+main "$@"

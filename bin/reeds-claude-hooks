@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""Idempotently wire reeds pane binding, permission gate, and chat-stop hooks into Claude settings.json."""
+
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+DEFAULT_SETTINGS = [
+    Path.home() / ".claude" / "settings.json",
+    Path.home() / ".claude-personal" / "settings.json",
+]
+
+DEFAULT_ENV = {
+    "REEDS_PREFIX": "claude",
+    "REEDS_PERM_TIMEOUT": "120",
+}
+
+HOOK_ENTRIES = {
+    "SessionStart": {
+        "matcher": "",
+        "hooks": [
+            {
+                "type": "command",
+                "command": "command -v reeds-pane-bind >/dev/null 2>&1 && reeds-pane-bind --agent claude || printf '{}\\n'",
+                "timeout": 5,
+            }
+        ],
+    },
+    "SessionEnd": {
+        "matcher": "",
+        "hooks": [
+            {
+                "type": "command",
+                "command": "command -v reeds-pane-bind >/dev/null 2>&1 && reeds-pane-bind --clear || printf '{}\\n'",
+                "timeout": 5,
+            }
+        ],
+    },
+    "PermissionRequest": {
+        "matcher": "*",
+        "hooks": [
+            {
+                "type": "command",
+                "command": "command -v reeds-hook-claude-perm >/dev/null 2>&1 && reeds-hook-claude-perm || true",
+                "timeout": 130,
+            }
+        ],
+    },
+    "Stop": {
+        "matcher": "",
+        "hooks": [
+            {
+                "type": "command",
+                "command": "command -v reeds-hook-chat-stop >/dev/null 2>&1 && reeds-hook-chat-stop || printf '{}\\n'",
+                "timeout": 10,
+            }
+        ],
+    },
+}
+
+HOOK_MARKERS = {
+    "SessionStart": "reeds-pane-bind",
+    "SessionEnd": "reeds-pane-bind",
+    "PermissionRequest": "reeds-hook-claude-perm",
+    "Stop": "reeds-hook-chat-stop",
+}
+
+
+def has_hook_marker(groups: list, marker: str) -> bool:
+    for group in groups:
+        if not isinstance(group, dict):
+            continue
+        for hook in group.get("hooks", []):
+            if isinstance(hook, dict) and marker in str(hook.get("command", "")):
+                return True
+    return False
+
+
+def merge_settings(data: dict) -> tuple[dict, bool]:
+    changed = False
+    env = data.setdefault("env", {})
+    if isinstance(env, dict):
+        for key, value in DEFAULT_ENV.items():
+            if key not in env:
+                env[key] = value
+                changed = True
+
+    hooks = data.setdefault("hooks", {})
+    if isinstance(hooks, dict):
+        for event, entry in HOOK_ENTRIES.items():
+            groups = hooks.setdefault(event, [])
+            if isinstance(groups, list) and not has_hook_marker(groups, HOOK_MARKERS[event]):
+                groups.append(entry)
+                changed = True
+
+    return data, changed
+
+
+def write_atomic(path: Path, data: dict) -> None:
+    content = json.dumps(data, indent=2) + "\n"
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(content)
+        os.replace(tmp_name, path)
+    except Exception:
+        os.unlink(tmp_name)
+        raise
+
+
+def main(argv: list[str]) -> int:
+    targets = [Path(p) for p in argv] if argv else DEFAULT_SETTINGS
+    for path in targets:
+        if not path.is_file():
+            continue
+        with path.open("r", encoding="utf-8") as handle:
+            data = json.load(handle)
+        updated, changed = merge_settings(data)
+        if changed:
+            write_atomic(path, updated)
+            print(f"reeds-claude-hooks: updated {path}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

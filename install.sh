@@ -143,6 +143,7 @@ mkdir -p ~/.config ~/.config/btop/themes ~/.config/jj ~/.config/tmux ~/.claude ~
 
 echo "Creating symlinks..."
 ln -sf "$root/.vimrc" ~/.vimrc
+ln -sf "$root/.zshenv" ~/.zshenv
 ln -sf "$root/.zshrc" ~/.zshrc
 ln -sf "$root/.gitconfig" ~/.gitconfig
 ln -sf "$root/.globalgitignore" ~/.globalgitignore
@@ -243,9 +244,11 @@ if PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH" command -v gleam 
     (cd "$root/gleam" && PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH" gleam export erlang-shipment > /dev/null)
 fi
 
-for tool in bar bar-lib bar-sys bar-pr bar-reeds bar-music bar-usage usage-report teal panebar tmux-prefix pane-title agy-pane-title agy-title statmon throb train glab-merge zscaler-hold claude-account agents-md agent-transcript-backup transcribe-call call-devices gh-attach; do
+for tool in bar bar-lib bar-sys bar-pr bar-reeds bar-music bar-usage usage-report teal panebar tmux-prefix pane-title agy-pane-title agy-title statmon throb train glab-merge zscaler-hold claude-account agents-md agent-transcript-backup transcribe-call call-devices gh-attach reeds-name reeds-pane-bind reeds-claude-hooks; do
   ln -sf "$root/bin/$tool" ~/.local/bin/"$tool"
 done
+
+"$root/bin/reeds-claude-hooks"
 
 if [ "$os" = linux ] && [ "$(basename "$(getent passwd "$USER" | cut -d: -f7)")" != zsh ]; then
   echo "Switching login shell to zsh..."
